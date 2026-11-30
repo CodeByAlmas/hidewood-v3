@@ -1,0 +1,482 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  PATRON
+  ATELIER_ADMIN
+}
+
+enum OrderStatus {
+  PENDING        // online order created, waiting for payment (stock is held until expiresAt)
+  PAID           // payment captured and verified
+  COD_PLACED     // cash-on-delivery order confirmed (phone verified by OTP)
+  CRAFTING       // being packed / waiting for courier pickup
+  IN_TRANSIT     // picked up by courier
+  DELIVERED
+  CANCELLED
+  REFUNDED       // fully refunded
+  PAYMENT_REVIEW // money and order do not agree: a human must look at it
+  RTO            // return to origin: courier could not deliver
+}
+
+enum PaymentMethod {
+  ONLINE
+  COD
+}
+
+// ───────────────────────── 1. CUSTOMERS ─────────────────────────
+model User {
+  id                String   @id @default(cuid())
+  email             String   @unique
+  name              String?
+  phone             String?
+  passwordHash      String?  // unused (passwordless OTP login) - kept so old databases migrate cleanly
+  image             String?
+  role              Role     @default(PATRON)
+  patronPassKey     String?  @unique
+  emailVerifiedAt   DateTime?
+  marketingOptIn    Boolean  @default(false)
+  preferredCurrency String?
+  codBlocked        Boolean  @default(false) // set automatically after repeated COD refusals, or by an admin
+  codFailures       Int      @default(0)
+  isBlocked         Boolean  @default(false)
+  deletedAt         DateTime? // account erased (DPDP): personal data removed, order ledger kept for tax law
+  lastLoginAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  orders         Order[]
+  reservations   Reservation[]
+  addresses      Address[]
+  verifiedPhones VerifiedPhone[]
+  returns        ReturnRequest[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+// Login sessions. The browser holds a random token; only its SHA-256 hash is stored here,
+// so a database leak can never be replayed as a login.
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  createdAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+  ip           String?
+  userAgent    String?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expires])
+}
+
+// One-time codes (login by e-mail, COD phone verification). Only an HMAC of the code is stored.
+model OtpChallenge {
+  id          String    @id @default(cuid())
+  purpose     String    // LOGIN | COD_PHONE
+  channel     String    // EMAIL | SMS
+  target      String    // normalised e-mail or E.164 phone
+  userId      String?
+  codeHash    String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([target, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+model VerifiedPhone {
+  id         String   @id @default(cuid())
+  userId     String
+  phone      String
+  verifiedAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, phone])
+}
+
+model Address {
+  id         String   @id @default(cuid())
+  userId     String
+  label      String?
+  fullName   String
+  phone      String
+  line1      String
+  line2      String?
+  landmark   String?
+  city       String
+  state      String
+  postalCode String
+  country    String   @default("IN")
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ───────────────────────── 2. CATALOGUE ─────────────────────────
+model Product {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  category     String
+  subCategory  String?
+  mrp          Float?
+  price        Float    // INR price, GST included (used on the .in store)
+  priceUsd     Float?   // USD price, export (used on the .com store). null => not sold on .com
+  stockCount   Int?     // legacy single pool: null = not tracked. Ignored when per-size rows exist in ProductStock
+  inStock      Boolean  @default(true)
+  featuredSale Boolean  @default(false)
+  isNewArrival Boolean  @default(true)
+  coverPrimary String?
+  coverHover   String?
+  images       String[]
+  sizes        String[]
+  hasColors    Boolean  @default(false)
+  colors       Json?
+  description  String   @db.Text
+  spec         String   @db.Text
+  hsnCode      String   @default("4202") // 4202 wallets / bags, 4203 belts & gloves
+  gstRate      Float    @default(18)
+  weightGrams  Int      @default(600)
+  returnable   Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orderItems OrderItem[]
+  stock      ProductStock[]
+
+  @@index([category])
+}
+
+// Units on hand per product + size. If a product has any rows here, these are authoritative.
+model ProductStock {
+  id        String   @id @default(cuid())
+  productId String
+  size      String
+  quantity  Int      @default(0)
+  updatedAt DateTime @updatedAt
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, size])
+}
+
+// ───────────────────────── 3. ORDERS & MONEY ─────────────────────────
+model Order {
+  id                   String        @id @default(cuid())
+  orderNumber          Int           @unique @default(autoincrement()) // shown to humans as HW000123
+  userId               String?
+  user                 User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  customerName         String?
+  customerEmail        String
+  customerPhone        String?
+  shippingAddr         Json
+  region               String        @default("IN") // IN (.in store) | GLOBAL (.com store)
+  shippingCountry      String        @default("IN")
+  subtotal             Float         @default(0)
+  discount             Float         @default(0)
+  couponCode           String?
+  shippingFee          Float         @default(0)
+  codFee               Float         @default(0)
+  totalAmount          Float
+  currency             String        @default("INR")
+  fxRate               Float?        // USD -> order currency rate used (GLOBAL only)
+  status               OrderStatus   @default(PENDING)
+  paymentMethod        PaymentMethod @default(ONLINE)
+  paymentId            String?       @unique
+  paymentGateway       String        @default("STRIPE") // STRIPE | RAZORPAY | COD
+  gatewayOrderId       String?       @unique // Stripe session id / Razorpay order id
+  idempotencyKey       String?       @unique
+  expiresAt            DateTime?     // unpaid online orders release their stock after this moment
+  stockReleased        Boolean       @default(false)
+  paidAt               DateTime?
+  refundNeeded         Boolean       @default(false)
+  refundedAmount       Float         @default(0)
+  adminNote            String?       @db.Text
+  shiprocketOrderId    String?
+  shiprocketShipmentId String?
+  shiprocketStatus     String?
+  awb                  String?
+  courier              String?
+  trackingNumber       String?
+  trackingUrl          String?
+  shippedAt            DateTime?
+  deliveredAt          DateTime?
+  cancelledAt          DateTime?
+  cancelReason         String?
+  ip                   String?
+  items                OrderItem[]
+  events               OrderEvent[]
+  refunds              Refund[]
+  returns              ReturnRequest[]
+  invoices             Invoice[]
+  couponRedemption     CouponRedemption?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@index([customerEmail])
+  @@index([userId])
+  @@index([status])
+  @@index([status, expiresAt])
+  @@index([awb])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  name        String
+  size        String?
+  color       String?
+  price       Float    // unit price in the order currency (GST included for India)
+  quantity    Int      @default(1)
+  image       String?
+  hsnCode     String?
+  gstRate     Float?
+  returnedQty Int      @default(0) // units already requested for return / refunded
+
+  @@index([orderId])
+}
+
+// Customer-visible timeline ("Order placed", "Shipped", "Out for delivery" ...)
+model OrderEvent {
+  id        String   @id @default(cuid())
+  orderId   String
+  type      String
+  title     String
+  detail    String?
+  visible   Boolean  @default(true)
+  dedupeKey String?
+  createdAt DateTime @default(now())
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, dedupeKey])
+  @@index([orderId, createdAt])
+}
+
+model Refund {
+  id              String    @id @default(cuid())
+  orderId         String
+  returnId        String?
+  amount          Float
+  currency        String
+  gateway         String    // RAZORPAY | STRIPE | MANUAL (COD / bank transfer)
+  status          String    // PENDING | PROCESSED | FAILED | MANUAL_DUE
+  reason          String?
+  initiatedBy     String    // CUSTOMER | ADMIN | SYSTEM
+  gatewayRefundId String?   @unique
+  idempotencyKey  String    @unique
+  failureReason   String?
+  createdAt       DateTime  @default(now())
+  processedAt     DateTime?
+  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model ReturnRequest {
+  id        String   @id @default(cuid())
+  orderId   String
+  userId    String?
+  items     Json     // [{ orderItemId, quantity }]
+  reason    String
+  details   String?  @db.Text
+  status    String   @default("REQUESTED") // REQUESTED | APPROVED | REJECTED | RECEIVED | REFUNDED | CLOSED
+  adminNote String?  @db.Text
+  refundId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+// GST documents. Numbers are gap-free per financial year and document type (see InvoiceCounter).
+model Invoice {
+  id        String   @id @default(cuid())
+  orderId   String
+  kind      String   // TAX_INVOICE | EXPORT_INVOICE | CREDIT_NOTE
+  number    String   @unique
+  fy        String
+  seq       Int
+  dedupeKey String   @unique
+  issuedAt  DateTime @default(now())
+  data      Json     // frozen snapshot of seller, buyer, lines and taxes at the time of issue
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model InvoiceCounter {
+  id   String @id // e.g. INV-25-26
+  last Int    @default(0)
+}
+
+model Coupon {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  description    String?
+  type           String    // PERCENT | FIXED
+  percent        Float?
+  fixedInr       Float?
+  fixedUsd       Float?
+  maxDiscountInr Float?
+  maxDiscountUsd Float?
+  minSubtotalInr Float?
+  minSubtotalUsd Float?
+  regions        String[]  // empty = both stores; otherwise IN and/or GLOBAL
+  startsAt       DateTime?
+  expiresAt      DateTime?
+  usageLimit     Int?
+  usedCount      Int       @default(0)
+  perUserLimit   Int       @default(1)
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  redemptions CouponRedemption[]
+}
+
+model CouponRedemption {
+  id          String    @id @default(cuid())
+  couponId    String
+  orderId     String    @unique
+  userId      String?
+  amountMinor Int
+  releasedAt  DateTime? // set when the order is cancelled / expires => the use is given back
+  createdAt   DateTime  @default(now())
+  coupon      Coupon    @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([couponId, userId])
+}
+
+// ───────────────────────── 4. PLATFORM ─────────────────────────
+// Outbox: every e-mail / SMS is written here first, then sent. A failed send is retried by the cron job.
+model Notification {
+  id            String    @id @default(cuid())
+  channel       String    // EMAIL | SMS
+  to            String
+  template      String
+  subject       String?
+  body          String    @db.Text
+  html          String?   @db.Text
+  status        String    @default("PENDING") // PENDING | SENT | FAILED | DEAD
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  sentAt        DateTime?
+  lastError     String?
+  providerId    String?
+  dedupeKey     String?   @unique
+  createdAt     DateTime  @default(now())
+
+  @@index([status, nextAttemptAt])
+}
+
+model FxRate {
+  currency  String   @id
+  perUsd    Float
+  source    String
+  fetchedAt DateTime @default(now())
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actor     String   // admin | user:<id> | system | webhook:<provider>
+  action    String
+  entity    String?
+  entityId  String?
+  meta      Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}
+
+// Every processed gateway event id is stored once => a replayed webhook can never be processed twice
+model WebhookEvent {
+  id        String   @id // provider event id
+  provider  String
+  type      String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model CustomInquiry {
+  id        String   @id @default(cuid())
+  services  String[]
+  name      String
+  email     String
+  notes     String?
+  createdAt DateTime @default(now())
+}
+
+model Reservation {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  patronName String
+  email      String
+  phone      String
+  passKey    String   @unique
+  silhouette String
+  createdAt  DateTime @default(now())
+
+  @@index([email])
+}
+
+model CategoryTaxonomy {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  subCategories String[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}

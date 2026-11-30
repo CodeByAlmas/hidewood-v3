@@ -1,0 +1,480 @@
+import { test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, addrUS, placeInOrder, placeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request, checkout, type TUser } from './harness';
+import { shipOrder, manualShip, applyTrackingUpdate } from '@/lib/shipping';
+import { createRefund } from '@/lib/refunds';
+import { cancelOrder } from '@/lib/orders';
+import { requestReturn, decideReturn, receiveReturn, refundReturn } from '@/lib/returns';
+import { processOutbox } from '@/lib/notify/outbox';
+import { normalizeIndianPhone } from '@/lib/validate';
+
+const RUN = rid();
+const pid = (s: string) => `${s}_${RUN}_${rid()}`;
+
+async function paidIn(o: { price?: number; qty?: number; user?: TUser; couponCode?: string; product?: { id: string }; returnable?: boolean } = {}) {
+  const user = o.user || (await mkUser());
+  const p = (o.product as any) || (await mkProduct({ price: o.price ?? 1000, pool: 50, returnable: o.returnable }));
+  const ord = await placeInOrder(user, p, 'Free Size', o.qty ?? 1, o.couponCode ? { couponCode: o.couponCode } : {});
+  await rzpPay(ord, {}, pid('pay'));
+  return { user, p, o: await fresh(ord.id) };
+}
+async function paidCom(o: { priceUsd?: number; qty?: number } = {}) {
+  const user = await mkUser();
+  const p = await mkProduct({ priceUsd: o.priceUsd ?? 50, pool: 50 });
+  const ord = await placeComOrder(user, p, 'Free Size', o.qty ?? 1);
+  await stripePay(ord, {}, pid('pi'));
+  return { user, p, o: await fresh(ord.id) };
+}
+async function codIn(user: TUser, p: { id: string }, qty = 1, over: Record<string, unknown> = {}) {
+  const raw = '98' + String(Math.floor(10000000 + Math.random() * 89999999));
+  const phone = normalizeIndianPhone(raw)!;
+  await prisma.verifiedPhone.upsert({ where: { userId_phone: { userId: user.id, phone } }, create: { userId: user.id, phone }, update: {} });
+  const r = await checkout(user, { items: [item(p, 'Free Size', qty)], shippingDetails: addrIN({ phone: raw }), paymentMethod: 'COD', ...over });
+  return { r, phone };
+}
+async function courierHook(payload: any, token: string | null = process.env.SHIPROCKET_WEBHOOK_TOKEN!) {
+  const { POST } = await import('@/app/api/webhook/courier/route');
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token !== null) headers['x-api-key'] = token;
+  const res = await POST(new Request('https://hidewood.in/api/webhook/courier', { method: 'POST', headers, body: JSON.stringify(payload) }));
+  return { status: res.status, body: await res.json() };
+}
+const track = (o: { awb: string | null; orderNumber: number }, status: string, ts: string) => ({ awb: o.awb, order_id: 'HW' + String(o.orderNumber).padStart(6, '0'), current_status: status, current_timestamp: ts });
+const emails = (to?: string) => sent().filter((m) => m.kind === 'email' && (!to || m.to === to));
+
+async function main() {
+  await prisma.$connect();
+
+  section('Shipping (Shiprocket, domestic)');
+  await test('ship a paid order: courier booked, AWB saved, order is CRAFTING, GST invoice issued with a legal number, customer e-mailed once', async () => {
+    const { user, o } = await paidIn();
+    const r = await shipOrder(o.id);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const s = await fresh(o.id);
+    assert.equal(s.status, 'CRAFTING');
+    assert.ok(s.awb && s.courier && s.shiprocketOrderId && s.shiprocketShipmentId);
+    assert.equal(s.shiprocketStatus, 'NEW'); // lock released
+    assert.equal(s.invoices.length, 1);
+    assert.match(s.invoices[0].number, /^INV\/\d\d-\d\d\/\d{6}$/);
+    assert.ok(s.invoices[0].number.length <= 16);
+    await processOutbox({ limit: 50 });
+    assert.equal(emails(user.email).filter((m) => /shipped|on its way|dispatch/i.test(m.subject || '')).length, 1, JSON.stringify(emails(user.email).map((m) => m.subject)));
+    const created = calls.find((c) => c.url.endsWith('/orders/create/adhoc'))!;
+    assert.equal(created.body.payment_method, 'Prepaid');
+    assert.equal(created.body.pickup_location, 'Primary');
+    assert.ok(created.body.weight > 0);
+  });
+  await test('double-click / two admins: 6 parallel "Ship" requests => ONE courier order', async () => {
+    const { o } = await paidIn();
+    const rs = await Promise.all(Array.from({ length: 6 }, () => shipOrder(o.id)));
+    assert.equal(world.srOrders, 1, 'Shiprocket orders created: ' + world.srOrders);
+    assert.equal(rs.filter((r) => r.ok).length >= 1, true, JSON.stringify(rs));
+    const s = await fresh(o.id);
+    assert.equal(s.invoices.length, 1);
+    assert.ok(s.awb);
+  });
+  await test('Shiprocket fails at the AWB step: nothing is lost, retry continues and does NOT create a second courier order', async () => {
+    const { o } = await paidIn();
+    world.srFail = 'awb';
+    const a = await shipOrder(o.id);
+    assert.equal(a.ok, false);
+    let s = await fresh(o.id);
+    assert.equal(s.status, 'CRAFTING');
+    assert.ok(s.shiprocketOrderId);
+    assert.equal(s.awb, null);
+    assert.equal(s.invoices.length, 0);
+    world.srFail = null;
+    const b = await shipOrder(o.id);
+    assert.equal(b.ok, true, JSON.stringify(b));
+    s = await fresh(o.id);
+    assert.ok(s.awb);
+    assert.equal(world.srOrders, 1);
+    assert.equal(s.invoices.length, 1);
+  });
+  await test('Shiprocket rejects the order (e.g. wrong pickup name): admin gets a clear error, order stays shippable', async () => {
+    const { o } = await paidIn();
+    world.srFail = 'create';
+    const a = await shipOrder(o.id);
+    assert.equal(a.ok, false);
+    assert.match((a as any).error, /pickup/i);
+    assert.equal((await fresh(o.id)).shiprocketOrderId, null);
+    world.srFail = null;
+    assert.equal((await shipOrder(o.id)).ok, true);
+  });
+  await test('COD order: Shiprocket is told to collect exactly the order total (items + shipping + COD fee - discount)', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1200, pool: 5 });
+    const { r } = await codIn(user, p, 2);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const o = await fresh(r.body.orderId);
+    assert.equal(o.status, 'COD_PLACED');
+    assert.equal((await shipOrder(o.id)).ok, true);
+    const b = calls.find((c) => c.url.endsWith('/orders/create/adhoc'))!.body;
+    assert.equal(b.payment_method, 'COD');
+    const items = b.order_items.reduce((s: number, i: any) => s + i.selling_price * i.units, 0);
+    const collected = items + (b.shipping_charges || 0) + (b.transaction_charges || 0) - (b.total_discount || 0);
+    assert.equal(Math.round(collected * 100), Math.round(o.totalAmount * 100), JSON.stringify({ items, ship: b.shipping_charges, tx: b.transaction_charges, disc: b.total_discount, total: o.totalAmount }));
+    assert.equal(Math.round(b.sub_total * 100), Math.round(o.subtotal * 100)); // parts, not the total
+    assert.equal(b.shipping_charges, o.shippingFee);
+  });
+  await test('international order cannot go through the domestic courier API; manual shipment works and issues a zero-rated export invoice', async () => {
+    const { user, o } = await paidCom({ priceUsd: 80 });
+    const a = await shipOrder(o.id);
+    assert.equal(a.ok, false);
+    assert.equal(world.srOrders, 0);
+    const m = await manualShip(o.id, { courier: 'DHL Express', awb: '1234567890', trackingUrl: 'https://www.dhl.com/track?id=1234567890' });
+    assert.equal(m.ok, true);
+    const s = await fresh(o.id);
+    assert.equal(s.status, 'IN_TRANSIT');
+    assert.equal(s.courier, 'DHL Express');
+    assert.equal(s.invoices.length, 1);
+    assert.match(s.invoices[0].number, /^EXP\/\d\d-\d\d\/\d{6}$/);
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoices[0].id } });
+    const d: any = inv.data;
+    assert.equal(JSON.stringify(d).includes('CGST'), false);
+    assert.equal(JSON.stringify(d).includes('IGST') && /"igst":\s*[1-9]/.test(JSON.stringify(d)), false);
+    await processOutbox({ limit: 50 });
+    assert.ok(emails(user.email).some((m) => /shipped|on its way/i.test(m.subject || '')));
+  });
+  await test('a cancelled / unpaid / delivered order can never be shipped', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ pool: 5 });
+    const unpaid = await placeInOrder(user, p);
+    assert.equal((await shipOrder(unpaid.id)).ok, false);
+    const { o: paid } = await paidIn();
+    await cancelOrder(paid.id, { by: 'ADMIN', reason: 'test' });
+    assert.equal((await shipOrder(paid.id)).ok, false);
+    assert.equal(world.srOrders, 0);
+  });
+
+  section('Courier tracking webhook');
+  await test('webhook needs the secret token (missing / wrong => 401, nothing changes)', async () => {
+    const { o } = await paidIn();
+    await shipOrder(o.id);
+    const s = await fresh(o.id);
+    assert.equal((await courierHook(track(s, 'IN TRANSIT', '2026-11-22 10:00:00'), null)).status, 401);
+    assert.equal((await courierHook(track(s, 'IN TRANSIT', '2026-11-22 10:00:00'), 'wrong-token')).status, 401);
+    assert.equal((await fresh(o.id)).status, 'CRAFTING');
+  });
+  await test('journey: picked up -> in transit -> delivered; replays are harmless; late older events cannot move it backwards', async () => {
+    const { user, o } = await paidIn();
+    await shipOrder(o.id);
+    let s = await fresh(o.id);
+    assert.equal((await courierHook(track(s, 'PICKED UP', '2026-11-22 09:00:00'))).status, 200);
+    assert.equal((await fresh(o.id)).status, 'IN_TRANSIT');
+    const it = track(s, 'IN TRANSIT', '2026-11-22 18:00:00');
+    await courierHook(it);
+    await courierHook(it); // replay
+    await courierHook(track(s, 'OUT FOR DELIVERY', '2026-11-24 08:00:00'));
+    await courierHook(track(s, 'DELIVERED', '2026-11-24 12:00:00'));
+    s = await fresh(o.id);
+    assert.equal(s.status, 'DELIVERED');
+    assert.ok(s.deliveredAt);
+    await courierHook(track(s, 'IN TRANSIT', '2026-11-22 18:30:00')); // late, out-of-order
+    await courierHook(track(s, 'DELIVERED', '2026-11-24 12:00:00')); // replay
+    s = await fresh(o.id);
+    assert.equal(s.status, 'DELIVERED');
+    assert.equal(s.events.filter((e) => e.type === 'DELIVERED').length, 1);
+    await processOutbox({ limit: 50 });
+    assert.equal(emails(user.email).filter((m) => /delivered/i.test(m.subject || '')).length, 1);
+  });
+  await test('batch payload (array) is processed; garbage / empty payload is rejected', async () => {
+    const { o } = await paidIn();
+    await shipOrder(o.id);
+    const s = await fresh(o.id);
+    const r = await courierHook([track(s, 'PICKED UP', '2026-11-22 09:00:00'), { junk: true }]);
+    assert.equal(r.status, 200);
+    assert.equal((await fresh(o.id)).status, 'IN_TRANSIT');
+    assert.equal((await courierHook([])).status, 400);
+  });
+  await test('COD delivered: cash collected is recorded (paidAt + event)', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 900, pool: 5 });
+    const { r } = await codIn(user, p);
+    await shipOrder(r.body.orderId);
+    const s = await fresh(r.body.orderId);
+    await courierHook(track(s, 'DELIVERED', '2026-11-24 12:00:00'));
+    const d = await fresh(s.id);
+    assert.equal(d.status, 'DELIVERED');
+    assert.ok(d.paidAt);
+    assert.ok(d.events.some((e) => e.type === 'COD_COLLECTED'));
+  });
+  await test('RTO (customer refused) on COD: counted against the customer; two strikes switch COD off for that account; goods go back on the shelf', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 700, pool: 10 });
+    for (let i = 0; i < 2; i++) {
+      const { r } = await codIn(user, p);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      await shipOrder(r.body.orderId);
+      const s = await fresh(r.body.orderId);
+      await courierHook(track(s, 'IN TRANSIT', '2026-11-22 10:00:00'));
+      await courierHook(track(s, 'RTO INITIATED', '2026-11-24 10:00:00'));
+      assert.equal((await fresh(s.id)).status, 'RTO');
+      await courierHook(track(s, 'RTO DELIVERED', '2026-11-27 10:00:00'));
+      await courierHook(track(s, 'RTO DELIVERED', '2026-11-27 10:00:00'));
+    }
+    assert.equal(await stockOf(p.id), 10); // both parcels came back, restocked exactly once each
+    const u = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    assert.equal(u.codFailures, 2);
+    assert.equal(u.codBlocked, true);
+    const again = await codIn(user, p);
+    assert.equal(again.r.status, 403);
+    assert.equal(again.r.body.code, 'COD_BLOCKED');
+  });
+  await test('RTO on a prepaid order: admin is alerted, refund stays a deliberate decision', async () => {
+    const { o } = await paidIn();
+    await shipOrder(o.id);
+    const s = await fresh(o.id);
+    await courierHook(track(s, 'IN TRANSIT', '2026-11-22 10:00:00'));
+    await courierHook(track(s, 'RTO INITIATED', '2026-11-24 10:00:00'));
+    assert.equal((await fresh(o.id)).status, 'RTO');
+    await processOutbox({ limit: 50 });
+    assert.ok(sent().some((m) => m.to === process.env.ADMIN_ALERT_EMAIL && /attention/i.test(m.subject || '')), JSON.stringify(sent().map((m) => m.subject)));
+    assert.equal(world.rzpRefunds.length, 0);
+  });
+  await test('tracking update for an unknown AWB / order is ignored', async () => {
+    assert.equal(await applyTrackingUpdate({ awb: 'NOPE123', status: 'DELIVERED' }), 'NOT_FOUND');
+    assert.equal(await applyTrackingUpdate({ orderRef: 'HW999999999', status: 'DELIVERED' }), 'NOT_FOUND');
+  });
+
+  section('Cancellation');
+  await test('customer cancels a paid order before packing: stock back, full refund started, e-mail sent; cancelling twice is harmless', async () => {
+    const { user, p, o } = await paidIn({ price: 1500 });
+    const before = await stockOf(p.id);
+    const r = await cancelOrder(o.id, { by: 'CUSTOMER', reason: 'Ordered by mistake', ownerId: user.id });
+    assert.deepEqual(r, { ok: true, refunded: true });
+    assert.equal(world.rzpRefunds.length, 1);
+    assert.equal(world.rzpRefunds[0].amount, Math.round(o.totalAmount * 100));
+    assert.equal(await stockOf(p.id), (before as number) + 1);
+    const again = await cancelOrder(o.id, { by: 'CUSTOMER', reason: 'again', ownerId: user.id });
+    assert.equal(again.ok, false);
+    assert.equal(world.rzpRefunds.length, 1);
+    const s = await fresh(o.id);
+    assert.equal(s.status, 'REFUNDED'); // processed refund of the full amount
+    assert.equal(s.refundedAmount, s.totalAmount);
+  });
+  await test('customer cannot cancel once the order is being packed; somebody else\'s order is "not found"', async () => {
+    const { user, o } = await paidIn();
+    await shipOrder(o.id);
+    const r = await cancelOrder(o.id, { by: 'CUSTOMER', reason: 'x', ownerId: user.id });
+    assert.equal(r.ok, false);
+    const other = await mkUser();
+    const { o: o2 } = await paidIn();
+    const r2 = await cancelOrder(o2.id, { by: 'CUSTOMER', reason: 'x', ownerId: other.id });
+    assert.deepEqual(r2, { ok: false, error: 'Order not found.' });
+    assert.equal((await fresh(o2.id)).status, 'PAID');
+  });
+  await test('COD order cancelled by the customer: nothing to refund, stock back', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ pool: 3 });
+    const { r } = await codIn(user, p);
+    const c = await cancelOrder(r.body.orderId, { by: 'CUSTOMER', reason: 'no', ownerId: user.id });
+    assert.deepEqual(c, { ok: true, refunded: false });
+    assert.equal(await stockOf(p.id), 3);
+    assert.equal(world.rzpRefunds.length, 0);
+  });
+  await test('customer cancel through the API: IDOR safe, rate-limited path works', async () => {
+    const { user, o } = await paidIn();
+    const { POST } = await import('@/app/api/account/orders/[id]/cancel/route');
+    const stranger = await mkUser();
+    const bad = await call(POST as any, `/api/account/orders/${o.id}/cancel`, { token: stranger.token, body: { reason: 'x' } }, { params: Promise.resolve({ id: o.id }) });
+    assert.equal(bad.status, 404);
+    const ok = await call(POST as any, `/api/account/orders/${o.id}/cancel`, { token: user.token, body: { reason: 'x' } }, { params: Promise.resolve({ id: o.id }) });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.refunded, true);
+  });
+  await test('admin cancels an order that is already booked with the courier: shipment cancelled at Shiprocket + customer refunded', async () => {
+    const { o } = await paidIn();
+    await shipOrder(o.id);
+    const s = await fresh(o.id);
+    const { cancelShipment } = await import('@/lib/shipping');
+    await cancelShipment(s.id);
+    assert.deepEqual(world.srCancels, [Number(s.shiprocketOrderId)]);
+    const c = await cancelOrder(s.id, { by: 'ADMIN', reason: 'Out of stock at the workshop' });
+    assert.equal(c.ok, true);
+    assert.equal(world.rzpRefunds.length, 1);
+  });
+
+  section('Refunds, credit notes');
+  await test('partial refunds add up, can never exceed what was paid, and the gateway receives idempotency keys', async () => {
+    const { o } = await paidIn({ price: 2000 }); // total 2450
+    await shipOrder(o.id); // credit notes need an invoice, and the invoice is issued when the parcel is booked
+    const r1 = await createRefund({ orderId: o.id, amountMinor: 50000, reason: 'Goodwill', initiatedBy: 'ADMIN' });
+    assert.equal(r1.ok, true);
+    const r2 = await createRefund({ orderId: o.id, amountMinor: 60000, reason: 'Goodwill 2', initiatedBy: 'ADMIN' });
+    assert.equal(r2.ok, true);
+    const r3 = await createRefund({ orderId: o.id, amountMinor: 200000, reason: 'Too much', initiatedBy: 'ADMIN' });
+    assert.equal(r3.ok, false);
+    const s = await fresh(o.id);
+    assert.equal(s.refundedAmount, 1100);
+    assert.equal(s.status, 'CRAFTING'); // partially refunded orders stay live (not REFUNDED)
+    assert.equal(world.rzpRefunds.length, 2);
+    assert.ok(world.rzpRefunds.every((r) => r.key && r.key.startsWith('refund:')));
+    const rest = await createRefund({ orderId: o.id, reason: 'Rest', initiatedBy: 'ADMIN' });
+    assert.equal(rest.ok, true);
+    const end = await fresh(o.id);
+    assert.equal(end.status, 'REFUNDED');
+    assert.equal(end.refundedAmount, 2450);
+    // one credit note per refund, legal numbering
+    assert.equal(end.invoices.filter((i) => i.kind === 'CREDIT_NOTE').length, 3);
+    for (const i of end.invoices) assert.match(i.number, /^(CN|INV)\/\d\d-\d\d\/\d{6}$/);
+  });
+  await test('two admins refund the same amount at the same moment => only one goes through', async () => {
+    const { o } = await paidIn({ price: 1000 });
+    const [a, b] = await Promise.all([createRefund({ orderId: o.id, reason: 'x', initiatedBy: 'ADMIN' }), createRefund({ orderId: o.id, reason: 'x', initiatedBy: 'ADMIN' })]);
+    assert.equal([a, b].filter((r) => r.ok).length, 1, JSON.stringify([a, b]));
+    assert.equal(world.rzpRefunds.length, 1);
+  });
+  await test('gateway rejects the refund: it is logged as FAILED, admin is alerted, the order is not marked refunded, retry works', async () => {
+    const { o } = await paidIn();
+    world.rzpRefundFail = true;
+    const a = await createRefund({ orderId: o.id, reason: 'x', initiatedBy: 'ADMIN' });
+    assert.equal(a.ok, false);
+    let s = await fresh(o.id);
+    assert.equal(s.refundedAmount, 0);
+    assert.equal(s.refunds[0].status, 'FAILED');
+    world.rzpRefundFail = false;
+    const b = await createRefund({ orderId: o.id, reason: 'retry', initiatedBy: 'ADMIN' });
+    assert.equal(b.ok, true);
+    s = await fresh(o.id);
+    assert.equal(s.status, 'REFUNDED');
+    assert.equal(world.rzpRefunds.length, 1);
+  });
+  await test('refund webhooks: processed once even when delivered twice; a refund made by hand in the Razorpay dashboard is picked up', async () => {
+    const { o } = await paidIn({ price: 1000 }); // 1450
+    const ev = (id: string, amount: number, status = 'processed') => ({ refund: { entity: { id, payment_id: o.paymentId, amount, status } } });
+    const a = await rzpWebhook('refund.processed', ev('rfnd_dash_' + RUN, 40000));
+    assert.equal(a.status, 200);
+    await rzpWebhook('refund.processed', ev('rfnd_dash_' + RUN, 40000));
+    let s = await fresh(o.id);
+    assert.equal(s.refundedAmount, 400);
+    assert.equal(s.refunds.length, 1);
+    await rzpWebhook('refund.processed', ev('rfnd_dash2_' + RUN, 105000));
+    s = await fresh(o.id);
+    assert.equal(s.refundedAmount, 1450);
+    assert.equal(s.status, 'REFUNDED');
+  });
+  await test('refund webhook "failed" marks the refund FAILED so it can be retried', async () => {
+    const { o } = await paidIn();
+    const r = await createRefund({ orderId: o.id, amountMinor: 10000, reason: 'x', initiatedBy: 'ADMIN' });
+    assert.equal(r.ok, true);
+    await prisma.refund.update({ where: { id: (r as any).refund.id }, data: { status: 'PENDING' } });
+    const { failRefund } = await import('@/lib/refunds');
+    await failRefund((r as any).refund.gatewayRefundId, 'bank rejected');
+    assert.equal((await prisma.refund.findUniqueOrThrow({ where: { id: (r as any).refund.id } })).status, 'FAILED');
+  });
+  await test('Stripe refund path: full refund of an international order', async () => {
+    const { o } = await paidCom({ priceUsd: 60 });
+    const r = await createRefund({ orderId: o.id, reason: 'Customer request', initiatedBy: 'ADMIN' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(world.stripeRefunds.length, 1);
+    assert.equal(world.stripeRefunds[0].amount, Math.round(o.totalAmount * 100));
+    assert.equal((await fresh(o.id)).status, 'REFUNDED');
+  });
+  await test('COD refund is manual: row is MANUAL_DUE, admin alerted, marking it paid completes it (once)', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 800, pool: 4 });
+    const { r } = await codIn(user, p);
+    await shipOrder(r.body.orderId);
+    const s = await fresh(r.body.orderId);
+    assert.equal((await createRefund({ orderId: s.id, reason: 'early', initiatedBy: 'ADMIN' })).ok, false); // nothing collected yet
+    await courierHook(track(s, 'DELIVERED', '2026-11-24 12:00:00'));
+    const rf = await createRefund({ orderId: s.id, reason: 'Defective', initiatedBy: 'ADMIN' });
+    assert.equal(rf.ok, true);
+    assert.equal((rf as any).refund.status, 'MANUAL_DUE');
+    assert.equal(world.rzpRefunds.length, 0);
+    const { markManualRefundPaid } = await import('@/lib/adminOps');
+    assert.equal((await markManualRefundPaid((rf as any).refund.id, 'UTR123')).ok, true);
+    assert.equal((await markManualRefundPaid((rf as any).refund.id, 'UTR123')).ok, false);
+    assert.equal((await fresh(s.id)).status, 'REFUNDED');
+  });
+  await test('credit note mirrors the invoice proportionally (GST reverses with the refund)', async () => {
+    const { o } = await paidIn({ price: 1000, qty: 2 }); // 2000 + 450
+    await shipOrder(o.id);
+    const inv = (await fresh(o.id)).invoices.find((i) => i.number.startsWith('INV'))!;
+    assert.ok(inv);
+    const refund = await createRefund({ orderId: o.id, amountMinor: Math.round((o.totalAmount * 100) / 2), reason: 'Half', initiatedBy: 'ADMIN' });
+    assert.equal(refund.ok, true);
+    const end = await fresh(o.id);
+    const cn = end.invoices.find((i) => i.number.startsWith('CN'))!;
+    assert.ok(cn);
+    const invData: any = (await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).data;
+    const cnData: any = (await prisma.invoice.findUniqueOrThrow({ where: { id: cn.id } })).data;
+    const t = invData.totals, c = cnData.totals;
+    assert.equal(invData.kind, 'TAX_INVOICE');
+    assert.equal(cnData.kind, 'CREDIT_NOTE');
+    assert.equal(cnData.originalInvoiceNumber, invData.number);
+    assert.ok(Math.abs(c.totalMinor * 2 - t.totalMinor) <= 2, `credit note ${c.totalMinor} should be half of invoice ${t.totalMinor}`);
+    assert.ok(Math.abs((c.cgstMinor + c.sgstMinor + c.igstMinor) * 2 - (t.cgstMinor + t.sgstMinor + t.igstMinor)) <= 2, 'GST must reverse proportionally');
+    assert.equal(t.taxableMinor + t.cgstMinor + t.sgstMinor + t.igstMinor, t.totalMinor, 'invoice must add up');
+  });
+
+  section('Returns');
+  async function deliveredOrder(o: { price?: number; qty?: number; couponCode?: string; returnable?: boolean } = {}) {
+    const { user, p, o: ord } = await paidIn({ price: o.price ?? 1000, qty: o.qty ?? 2, couponCode: o.couponCode, returnable: o.returnable });
+    await shipOrder(ord.id);
+    const s = await fresh(ord.id);
+    await courierHook(track(s, 'DELIVERED', '2026-11-24 12:00:00'));
+    await prisma.order.update({ where: { id: s.id }, data: { deliveredAt: new Date() } });
+    return { user, p, o: await fresh(s.id) };
+  }
+  await test('return: request -> approve -> receive (restock) -> refund of the item value only; quantities cannot be over-returned', async () => {
+    const { user, p, o } = await deliveredOrder({ price: 1000, qty: 2 });
+    const stockBefore = await stockOf(p.id);
+    const it = o.items[0];
+    const r1 = await requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Size / fit is not right' });
+    await assert.rejects(() => requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 2 }], reason: 'Changed my mind' }), /already requested/);
+    await decideReturn(r1.id, 'APPROVE', 'Send it back');
+    await receiveReturn(r1.id, true);
+    assert.equal(await stockOf(p.id), (stockBefore as number) + 1);
+    await refundReturn(r1.id, { by: 'ADMIN' });
+    const s = await fresh(o.id);
+    assert.equal(s.refundedAmount, 1000); // 1 unit, shipping not refunded
+    assert.equal(s.status, 'DELIVERED');
+    assert.equal(s.returns[0].status, 'REFUNDED');
+    const r2 = await requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Changed my mind' });
+    assert.ok(r2.id);
+    await assert.rejects(() => requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Changed my mind' }), /already requested/);
+  });
+  await test('returns: two simultaneous requests for the same unit => only one is accepted', async () => {
+    const { user, o } = await deliveredOrder({ price: 500, qty: 1 });
+    const it = o.items[0];
+    const rs = await Promise.allSettled([1, 2, 3].map(() => requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Other' })));
+    assert.equal(rs.filter((r) => r.status === 'fulfilled').length, 1, JSON.stringify(rs.map((r) => r.status)));
+  });
+  await test('rejecting a return frees the units so the customer can ask again', async () => {
+    const { user, o } = await deliveredOrder({ price: 500, qty: 1 });
+    const it = o.items[0];
+    const r = await requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Other' });
+    await decideReturn(r.id, 'REJECT', 'Used item');
+    const again = await requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Other' });
+    assert.ok(again.id);
+  });
+  await test('return refund subtracts the coupon share', async () => {
+    const c = await prisma.coupon.create({ data: { code: 'RET' + rid().toUpperCase(), type: 'FIXED', fixedInr: 200, fixedUsd: 3 } });
+    const { user, o } = await deliveredOrder({ price: 1000, qty: 2, couponCode: c.code }); // subtotal 2000, discount 200
+    const it = o.items[0];
+    const r = await requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Other' });
+    await decideReturn(r.id, 'APPROVE');
+    await receiveReturn(r.id, false);
+    await refundReturn(r.id, { by: 'ADMIN' });
+    assert.equal((await fresh(o.id)).refundedAmount, 900); // 1000 - 10% share of the 200 discount
+  });
+  await test('return rules: window closed, not delivered, other customer, non-returnable product', async () => {
+    const { user, o } = await deliveredOrder({ price: 500, qty: 1 });
+    const it = o.items[0];
+    await prisma.order.update({ where: { id: o.id }, data: { deliveredAt: new Date(Date.now() - 40 * 86400_000) } });
+    await assert.rejects(() => requestReturn({ userId: user.id, orderId: o.id, items: [{ orderItemId: it.id, quantity: 1 }], reason: 'Other' }), /window/i);
+    const { o: paid, user: u2 } = await paidIn();
+    await assert.rejects(() => requestReturn({ userId: u2.id, orderId: paid.id, items: [{ orderItemId: paid.items[0].id, quantity: 1 }], reason: 'Other' }), /delivered/i);
+    const stranger = await mkUser();
+    const d2 = await deliveredOrder({ price: 500, qty: 1 });
+    await assert.rejects(() => requestReturn({ userId: stranger.id, orderId: d2.o.id, items: [{ orderItemId: d2.o.items[0].id, quantity: 1 }], reason: 'Other' }), /not found/i);
+    const d3 = await deliveredOrder({ price: 500, qty: 1, returnable: false });
+    await assert.rejects(() => requestReturn({ userId: d3.user.id, orderId: d3.o.id, items: [{ orderItemId: d3.o.items[0].id, quantity: 1 }], reason: 'Other' }), /cannot be returned/i);
+  });
+
+  process.exit(summary() ? 1 : 0);
+}
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});

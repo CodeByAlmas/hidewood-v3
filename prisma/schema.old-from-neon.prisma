@@ -1,0 +1,170 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String        @id @default(cuid())
+  email         String        @unique
+  name          String?
+  phone         String?
+  passwordHash  String?
+  image         String?
+  role          Role          @default(PATRON)
+  patronPassKey String?       @unique
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  accounts      Account[]
+  orders        Order[]
+  reservations  Reservation[]
+  sessions      Session[]
+
+  @@index([email])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Product {
+  id           String      @id @default(cuid())
+  slug         String      @unique
+  name         String
+  description  String
+  price        Float
+  images       String[]
+  inStock      Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  colors       Json?
+  coverHover   String?
+  coverPrimary String?
+  featuredSale Boolean     @default(false)
+  hasColors    Boolean     @default(false)
+  isNewArrival Boolean     @default(true)
+  mrp          Float?
+  sizes        String[]
+  spec         String
+  subCategory  String?
+  category     String
+  orderItems   OrderItem[]
+
+  @@index([category])
+  @@index([slug])
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  userId         String?
+  customerEmail  String
+  customerPhone  String?
+  shippingAddr   Json
+  totalAmount    Float
+  currency       String      @default("INR")
+  status         OrderStatus @default(PENDING)
+  paymentId      String?     @unique
+  paymentGateway String      @default("STRIPE")
+  createdAt      DateTime    @default(now())
+  courier        String?     @default("BlueDart Express Air")
+  customerName   String?
+  trackingNumber String?
+  updatedAt      DateTime    @updatedAt
+  user           User?       @relation(fields: [userId], references: [id])
+  items          OrderItem[]
+
+  @@index([customerEmail])
+  @@index([userId])
+}
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  productId String?
+  quantity  Int      @default(1)
+  color     String?
+  image     String?
+  name      String
+  price     Float
+  size      String?
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product? @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+model CustomInquiry {
+  id        String   @id @default(cuid())
+  services  String[]
+  name      String
+  email     String
+  notes     String?
+  createdAt DateTime @default(now())
+}
+
+model Reservation {
+  id         String   @id @default(cuid())
+  userId     String?
+  patronName String
+  email      String
+  phone      String
+  passKey    String   @unique
+  silhouette String
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id])
+
+  @@index([email])
+  @@index([passKey])
+}
+
+model CategoryTaxonomy {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  subCategories String[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([name])
+}
+
+enum Role {
+  PATRON
+  ATELIER_ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  CRAFTING
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}

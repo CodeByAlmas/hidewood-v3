@@ -1,0 +1,15 @@
+#!/bin/bash
+# usage: ./run.sh tests/core.test.ts   (ONLY="substring" to filter)
+cd /home/claude/scratch/proj
+export DATABASE_URL="postgresql://postgres:pw@127.0.0.1:54329/hidewood"
+export APP_SECRET="test-secret-test-secret-test-secret-test-secret-123456"
+export ADMIN_PASSWORD="admin-password-123456" ADMIN_SESSION_SECRET="admin-session-secret-admin-session-secret-1234"
+export RAZORPAY_KEY_ID=rzp_test_abc RAZORPAY_KEY_SECRET=rzp_secret_abc RAZORPAY_WEBHOOK_SECRET=rzp_whsec_abc
+export STRIPE_SECRET_KEY=sk_test_abc STRIPE_WEBHOOK_SECRET=whsec_test_abc
+export INDIA_HOSTS="hidewood.in,www.hidewood.in" SITE_URL_IN=https://hidewood.in SITE_URL_GLOBAL=https://hidewood.com
+export SELLER_GSTIN=09ABCDE1234F1Z5 SELLER_STATE_CODE=09 SELLER_STATE="Uttar Pradesh" SELLER_ADDRESS="Kanpur, UP" SELLER_LEGAL_NAME="Hidewood Pvt Ltd" SELLER_IEC=0123456789 SELLER_LUT_ARN=AD0911000000000
+export SHIPROCKET_EMAIL=a@b.c SHIPROCKET_PASSWORD=pw SHIPROCKET_PICKUP_LOCATION=Primary SHIPROCKET_PICKUP_PINCODE=208001 SHIPROCKET_WEBHOOK_TOKEN=sr-webhook-token-123
+export CRON_SECRET=cron-secret-cron-secret-123 SUPPORT_EMAIL=support@hidewood.in GRIEVANCE_OFFICER_NAME="A Officer"
+export ADMIN_ALERT_EMAIL=owner@hidewood.in
+export NODE_OPTIONS="--no-warnings"
+exec /home/claude/dbtest/node_modules/.bin/tsx "$@"
