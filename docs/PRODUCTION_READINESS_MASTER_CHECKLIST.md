@@ -1,7 +1,7 @@
 # Hidewood v3 — Production Readiness Master Checklist
 
-**Last Updated:** 2026-12-09 (Post Phase 4 Staging Infrastructure Audit)  
-**Verdict Summary:** Application code, transaction integrity, and local production-build validation on isolated `hidewood-test` pass cleanly (`0` open P0/P1 code defects; `177/177` tests passing in Phase 4), while **Phase 4 is `PARTIALLY COMPLETED — INFRASTRUCTURE BLOCKED`** (Vercel `hidewood-v3` exists with `0` deployments and `0` environment variables; no dedicated `hidewood-v3-staging` project or `staging` branch exists yet; creating/modifying cloud resources requires owner approval) and **LIVE PUBLIC LAUNCH REMAINS BLOCKED** by schema push, real credentials, catalogue population, and deployment gates.
+**Last Updated:** 2026-12-09 (Post Phase 5A Staging Setup & Blocker Assessment)  
+**Verdict Summary:** Application code, transaction integrity, and local validation on isolated `hidewood-test` pass (`177/177` tests). In Phase 5A, Git branch `origin/staging` (`f049895`) and dedicated Vercel project `hidewood-v3-staging` (`prj_jAMusm9MgsHgjjGOqyvRbUDD2z5N`, Next.js preset) were provisioned cleanly without touching `main` or production `hidewood-v3`. **Phase 5A Hosted QA remains `BLOCKED`** pending clean Neon `hidewood-staging` DB creation (`neonctl`/`NEON_API_KEY` missing) and staging env credentials; **LIVE PUBLIC LAUNCH (Phase 5B) REMAINS BLOCKED** by production schema push, live credentials, catalogue population, and deployment gates.
 
 ---
 
@@ -10,7 +10,7 @@
 | Release Gate | Status | Notes |
 |---|---|---|
 | **1. Code Readiness** | **PASS (Verified in Phase 4)** | `prisma validate` (`0`), `tsc --noEmit` (`0`), `next build` (`0`), `git diff --check` (`0`), `177/177` automated tests (`50+30+35+32+11+19`), `16/16` adversarial security probes, and `7/7` cron/outbox probe checks passed cleanly in Phase 4. *(Changes sit uncommitted locally pending owner review before pushing.)* |
-| **2. Staging Infrastructure** | **BLOCKED (Approval & Env Setup Needed)** | `codebyalmas-projects/hidewood-v3` (`prj_aLAFBFFKd67bctFvyd8jZ7tdMFP4`) exists on Vercel (`main`), with **`0` deployments** and **`0` env vars**; no dedicated staging Vercel project or `staging` Git branch exists. Neon `hidewood-test` (`26` tables, `75` indexes, `Combo` present) is verified isolated from production. |
+| **2. Staging Infrastructure** | **PARTIALLY PROVISIONED (`BLOCKED` on Neon & Creds)** | Git `origin/staging` (`f049895`) pushed and Vercel `hidewood-v3-staging` (`prj_jAMusm9MgsHgjjGOqyvRbUDD2z5N`, `nextjs` preset) created cleanly (`0` deploys, `0` env vars, no prod domains). Blocked by missing Neon `hidewood-staging` DB URL (`neonctl`/`NEON_API_KEY` unavailable) and staging env credentials. |
 | **3. Configuration Readiness** | **BLOCKED (Vercel Empty / `.env` Incomplete)** | Vercel `hidewood-v3` has `0` env vars. Under real `@next/env` parsing, `.env` is missing/empty for `ADMIN_ROUTE_PATH`, `DIRECT_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `RESEND_API_KEY`, `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`, `GRIEVANCE_OFFICER_NAME`, `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `NEXT_PUBLIC_SUPPORT_WHATSAPP`, `ADMIN_ALERT_EMAIL`. |
 | **4. Integration Readiness** | **BLOCKED (External Credentials / Live Pending)** | Razorpay `.env` key is `rzp_test_*`; **Shiprocket `.env` auth failed (`HTTP 422`)**; Stripe/Resend/MSG91 keys empty in `.env`; live gateway charges/refunds/AWBs/messages remain `BLOCKED_PENDING_APPROVAL`. |
 | **5. Business Readiness** | **BLOCKED (Empty Production Catalog)** | Main Neon DB currently has `0` products, `0` orders, `0` users, `0` coupons. Real leather SKUs, photography, stock counts, and CA/legal verification of HSN/GST/LUT & policy pages must be completed before opening to buyers. |
@@ -32,10 +32,11 @@
 - [x] Desktop (`1366x768`), Tablet (`768x1024`), and Mobile (`390x844`) layouts browser-verified cleanly after Phase 3 `40`-row Admin Products pagination & `Navbar.tsx` drawer z-index fix; `tsc --noEmit` (`0`), `next build` (`0`), `git diff --check` (`0`), and `177/177` tests passing post-final-edit.
 - [x] Cron `/api/cron/maintenance` + notification outbox backoff + expired-order cancellation verified locally, and `.github/workflows/maintenance-cron.yml` guarded against accidental production fallback when `HIDEWOOD_CRON_URL` is unset.
 
-### Staging Setup & Hosted QA Tasks (Owner Approval Required — Phase 5A)
-- [ ] Review workspace diff and commit Phases 1–4 changes to a dedicated `staging` branch.
-- [ ] Approve creating `hidewood-v3-staging` on Vercel (or configuring `Preview`-scoped non-production env vars on `hidewood-v3`) + optional clean `hidewood-staging` Neon branch.
-- [ ] Configure staging env vars (`DATABASE_URL`, `DIRECT_URL`, staging secrets/`ADMIN_ROUTE_PATH`, `DEV_REGION=IN`, test Razorpay/Stripe/Resend/Cloudinary keys) and execute hosted HTTPS QA across `1366x768`, `768x1024`, and `390x844`.
+### Staging Setup & Hosted QA Tasks (Owner Action Required — Phase 5A)
+- [x] Committed Phases 1–4 fixes & docs to dedicated Git branch `staging` (`f049895`) and pushed `origin/staging` (`main` untouched).
+- [x] Provisioned dedicated Vercel staging project `hidewood-v3-staging` (`prj_jAMusm9MgsHgjjGOqyvRbUDD2z5N`, Next.js preset).
+- [ ] Create clean Neon branch `hidewood-staging` (`neonctl` / Neon Console) and run `npx prisma db push` strictly against `hidewood-staging`.
+- [ ] Configure staging-only env vars on `hidewood-v3-staging` (`DATABASE_URL`, `DIRECT_URL`, staging secrets/`ADMIN_ROUTE_PATH`, `DEV_REGION=IN`, Razorpay/Stripe test keys, Resend sandbox/test key, Cloudinary keys), deploy `staging`, and run hosted HTTPS QA across `1366x768`, `768x1024`, and `390x844`.
 
 ### Configuration, Schema & Integrations (Owner Action Required — Phase 5B Production)
 - [ ] Take a Neon backup/branch on Production DB, then run `npx prisma db push` to create the new `Combo` table safely.
