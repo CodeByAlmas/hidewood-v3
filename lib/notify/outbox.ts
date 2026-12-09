@@ -97,7 +97,11 @@ export async function processOutbox(opts: { ids?: string[]; limit?: number } = {
           nextAttemptAt: new Date(Date.now() + backoffMs(attempts)),
         },
       });
-      isDead ? dead++ : failed++;
+      if (isDead) {
+        dead++;
+      } else {
+        failed++;
+      }
     }
     if (rows.length > 1) await new Promise((res) => setTimeout(res, 550)); // stay under provider rate limits
   }

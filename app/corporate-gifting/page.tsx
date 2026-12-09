@@ -61,7 +61,7 @@ const CURATED_SETS = [
 ];
 
 export default function CorporateGiftingPage() {
-  const { region } = useRegion();
+  const { region, info } = useRegion();
   const isGlobal = region === 'GLOBAL';
   // Budget bands follow the store: rupees on .in, dollars on .com
   const BUDGETS: [string, string][] = isGlobal
@@ -128,7 +128,8 @@ export default function CorporateGiftingPage() {
     provider: {
       '@type': 'LocalBusiness',
       name: 'HIDEWOOD Kanpur Workshop',
-      telephone: '+91-9999999999',
+      telephone: info?.contact?.phone || undefined,
+      email: info?.contact?.email || undefined,
       address: {
         '@type': 'PostalAddress',
         addressLocality: 'Kanpur',
@@ -138,7 +139,7 @@ export default function CorporateGiftingPage() {
     },
     description:
       'Custom corporate leather gifting in India. Handcrafted full-grain belts, wallets, and gift sets stamped with company logos.',
-    url: 'https://hidewood.in/corporate-gifting',
+    url: typeof window !== 'undefined' ? `${window.location.origin}/corporate-gifting` : undefined,
   };
 
   return (

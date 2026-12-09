@@ -75,7 +75,9 @@ export default function AddressSection({ isIndia, countries, defaultName, showEr
   const autoState = useRef(true);
   const lastPin = useRef('');
   const cb = useRef(onChange);
-  cb.current = onChange;
+  useEffect(() => {
+    cb.current = onChange;
+  }, [onChange]);
 
   // saved addresses of this customer for THIS store
   useEffect(() => {

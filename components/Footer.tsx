@@ -3,19 +3,19 @@
 import React, { useRef, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRegion } from '@/context/RegionContext';
+import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { ArrowUpRight, Compass, ShieldCheck } from 'lucide-react';
 
 export default function Footer() {
   const { info, freeShipText, region } = useRegion();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useCartHydrated();
   const [timeIST, setTimeIST] = useState('16:00:00');
   const [timeCET, setTimeCET] = useState('12:30:00');
 
   // Live World Clocks
   useEffect(() => {
-    setMounted(true);
     const updateClocks = () => {
       const now = new Date();
       setTimeIST(
@@ -37,9 +37,12 @@ export default function Footer() {
         })
       );
     };
-    updateClocks();
+    const init = setTimeout(updateClocks, 0);
     const interval = setInterval(updateClocks, 1000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(init);
+      clearInterval(interval);
+    };
   }, []);
 
   // 3D Tilt Physics for the Giant Monolith
@@ -204,7 +207,7 @@ export default function Footer() {
               CUSTOMER SUPPORT
             </h4>
             <div className="text-xs sm:text-sm text-neutral-300 space-y-2 font-mono">
-              <p>support@hidewood.com</p>
+              <p>{info?.contact?.email || (region === 'GLOBAL' ? 'support@hidewood.com' : 'support@hidewood.in')}</p>
 
               <div className="pt-1">
                 <Link

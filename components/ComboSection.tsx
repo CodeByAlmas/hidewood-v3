@@ -1,72 +1,44 @@
 'use client';
 
 import { imgFallback } from '@/lib/imgFallback';
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { motion, useInView } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useRegion } from '@/context/RegionContext';
 
-interface ComboItem {
+export interface ComboItem {
   id: string;
-  badge: string;
-  price: string;
-  name: string;
-  spec: string;
+  title: string;
+  subTitle: string;
+  originalPrice: number;
+  comboPrice: number;
+  priceUsd?: number | null;
   image: string;
-  fallbackImage: string;
+  fallbackImage?: string | null;
+  tag: string;
+  includedItems: string[];
+  href: string;
 }
 
-const UPCOMING_COMBOS: ComboItem[] = [
-  {
-    id: 'combo-01',
-    badge: 'LAUNCHING SOON',
-    price: 'FROM ₹8,999',
-    name: "GENTLEMAN'S HERITAGE SET",
-    spec: 'Full-grain belt with matching bifold wallet & brass key hook',
-    image: '/combos/gentlemans-set.png',
-    fallbackImage: 'https://images.unsplash.com/photo-1627123424574-724758594e93?q=80&w=1000&auto=format&fit=crop',
-  },
-  {
-    id: 'combo-02',
-    badge: 'COMING SOON',
-    price: 'FROM ₹18,499',
-    name: 'EXECUTIVE SUIT ENSEMBLE',
-    spec: 'Matte onyx dress belt with welted derby shoes & slim card case',
-    image: '/combos/executive-ensemble.png',
-    fallbackImage: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?q=80&w=1000&auto=format&fit=crop',
-  },
-  {
-    id: 'combo-03',
-    badge: 'LAUNCHING SOON',
-    price: 'FROM ₹28,999',
-    name: 'WEEKEND EXPLORER SET',
-    spec: '45L full-grain weekender duffle with heavy-duty belt & dopp kit',
-    image: '/combos/weekend-explorer.png',
-    fallbackImage: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?q=80&w=1200&auto=format&fit=crop',
-  },
-  {
-    id: 'combo-04',
-    badge: 'COMING SOON',
-    price: 'FROM ₹36,999',
-    name: "THE RIDER'S HERITAGE DUO",
-    spec: '1.4mm steerhide moto rider jacket with heavy-duty roller belt',
-    image: '/combos/riders-duo.png',
-    fallbackImage: 'https://images.unsplash.com/photo-1551028719-00167b16eac5?q=80&w=1200&auto=format&fit=crop',
-  },
-];
-
 function ComboCard({ combo }: { combo: ComboItem }) {
-  const { region } = useRegion();
+  const { region, formatMoney } = useRegion();
   const cardRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
+
+  const priceBadge =
+    region === 'IN'
+      ? `₹${combo.comboPrice.toLocaleString('en-IN')}`
+      : region === 'GLOBAL' && combo.priceUsd
+        ? formatMoney(combo.priceUsd)
+        : null;
 
   return (
     <article
       ref={cardRef}
       className="group flex flex-col justify-between cursor-pointer w-full select-none"
     >
-      <Link href="/reservation" className="block w-full">
+      <Link href={combo.href || '/reservation'} className="block w-full">
         {/* White Backdrop + Left-to-Right Wipe on Scroll */}
         <div className="relative aspect-[3/4] w-full overflow-hidden bg-white mb-2 sm:mb-2.5">
           <motion.div
@@ -77,22 +49,27 @@ function ComboCard({ combo }: { combo: ComboItem }) {
           >
             <img
               src={combo.image}
-              alt={combo.name}
+              alt={combo.title}
               loading="lazy"
-              onError={imgFallback(combo.fallbackImage)}
+              onError={imgFallback(combo.fallbackImage || '/belt-macro.png')}
               className="w-full h-full object-cover pointer-events-none transition-transform duration-700 ease-[0.16,1,0.3,1] group-hover:scale-105"
             />
           </motion.div>
 
           <div className="absolute top-2 sm:top-2.5 left-2 sm:left-2.5 z-20 flex items-center gap-1 pointer-events-none">
             <span className="bg-black text-white text-[8px] sm:text-[9px] font-mono uppercase px-1.5 sm:px-2 py-0.5 font-bold">
-              {combo.badge}
+              {combo.tag}
             </span>
           </div>
 
-          {region === 'IN' && (
-            <div className="absolute top-2 sm:top-2.5 right-2 sm:right-2.5 z-20 bg-white/95 backdrop-blur-xs text-black text-[8px] sm:text-[9px] font-mono uppercase px-1.5 sm:px-2 py-0.5 font-bold shadow-xs pointer-events-none">
-              {combo.price}
+          {priceBadge && (
+            <div className="absolute top-2 sm:top-2.5 right-2 sm:right-2.5 z-20 bg-white/95 backdrop-blur-xs text-black text-[8px] sm:text-[9px] font-mono uppercase px-1.5 sm:px-2 py-0.5 font-bold shadow-xs pointer-events-none flex items-center gap-1.5">
+              <span>{priceBadge}</span>
+              {region === 'IN' && combo.originalPrice > combo.comboPrice && (
+                <span className="line-through text-neutral-400 font-normal">
+                  ₹{combo.originalPrice.toLocaleString('en-IN')}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -101,7 +78,7 @@ function ComboCard({ combo }: { combo: ComboItem }) {
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0" />
             <h3 className="font-bold text-black uppercase tracking-tight truncate group-hover:underline">
-              {combo.name}
+              {combo.title}
             </h3>
           </div>
 
@@ -114,7 +91,7 @@ function ComboCard({ combo }: { combo: ComboItem }) {
         </div>
 
         <p className="text-[9px] sm:text-[10px] text-neutral-500 font-sans truncate mt-0.5">
-          {combo.spec}
+          {combo.subTitle || combo.includedItems.join(' • ')}
         </p>
       </Link>
     </article>
@@ -123,17 +100,38 @@ function ComboCard({ combo }: { combo: ComboItem }) {
 
 export default function ComboSection() {
   const { freeShipText } = useRegion();
+  const [combos, setCombos] = useState<ComboItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/combos', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (alive && Array.isArray(data?.combos)) {
+          setCombos(data.combos);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
-    name: 'Upcoming Handcrafted Leather Combos & Gift Sets | HIDEWOOD',
+    name: 'Curated Handcrafted Leather Combos & Gift Sets | HIDEWOOD',
     description:
-      'Curated real leather gift sets including full-grain belts, bifold wallets, travel duffels, and footwear handcrafted in Kanpur.',
-    itemListElement: UPCOMING_COMBOS.map((combo, index) => ({
+      'Curated real leather gift sets including full-grain belts, bifold wallets, travel duffels, and accessories handcrafted in Kanpur.',
+    itemListElement: combos.map((combo, index) => ({
       '@type': 'ListItem',
       position: index + 1,
-      name: combo.name,
-      description: combo.spec,
+      name: combo.title,
+      description: combo.subTitle || combo.includedItems.join(', '),
     })),
   };
 
@@ -145,7 +143,7 @@ export default function ComboSection() {
       />
 
       <section
-        aria-label="Upcoming Handcrafted Leather Combos"
+        aria-label="Curated Handcrafted Leather Combos"
         className="relative w-screen left-1/2 -translate-x-1/2 pt-1 pb-8 sm:pb-12 overflow-hidden select-none"
       >
         <div className="w-full px-3 sm:px-6 md:px-8">
@@ -159,7 +157,7 @@ export default function ComboSection() {
             <div className="flex items-center gap-2 sm:gap-2.5">
               <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
               <h2 className="text-[11px] sm:text-xs uppercase tracking-widest font-semibold text-black">
-                Upcoming Combos &bull; Curated Leather Sets
+                Curated Combos &bull; Leather Gift Sets
               </h2>
             </div>
 
@@ -177,11 +175,39 @@ export default function ComboSection() {
             </div>
           </motion.div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 lg:gap-6 w-full">
-            {UPCOMING_COMBOS.map((combo) => (
-              <ComboCard key={combo.id} combo={combo} />
-            ))}
-          </div>
+          {combos.length > 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 lg:gap-6 w-full">
+              {combos.map((combo) => (
+                <ComboCard key={combo.id} combo={combo} />
+              ))}
+            </div>
+          ) : (
+            <div className="border border-black/10 bg-white/80 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 font-mono text-xs">
+              <div>
+                <p className="font-bold text-black uppercase tracking-wider mb-1">
+                  {loaded ? 'Limited-Run Atelier Gift Sets Launching Soon' : 'Loading Curated Leather Sets...'}
+                </p>
+                <p className="text-[11px] text-neutral-600 font-sans">
+                  Register for early-access notification or request bespoke corporate leather box sets crafted to order in Kanpur.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <Link
+                  href="/reservation"
+                  className="px-4 py-2.5 bg-black text-white uppercase font-bold text-[10px] tracking-widest hover:bg-neutral-800 transition-colors inline-flex items-center gap-1"
+                >
+                  <span>Reserve Access</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+                <Link
+                  href="/corporate-gifting"
+                  className="px-4 py-2.5 border border-black/20 text-black uppercase font-bold text-[10px] tracking-widest hover:border-black transition-colors"
+                >
+                  Bespoke Gifting
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
       </section>
     </>

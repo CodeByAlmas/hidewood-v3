@@ -304,6 +304,7 @@ function ShopAll() {
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [priceRange, setPriceRange] = useState<PriceFilter>('all');
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(48);
 
   useEffect(() => {
     const fetchCatalog = async () => {
@@ -398,17 +399,26 @@ function ShopAll() {
     setPriceRange('all');
   };
 
+  useEffect(() => {
+    setVisibleCount(48);
+  }, [activeCategory, sortBy, onlyInStock, priceRange]);
+
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
+  );
+
   const rowChunks = useMemo(() => {
     const chunks: CatalogItem[][] = [];
     let i = 0;
-    while (i < filteredProducts.length) {
+    while (i < visibleProducts.length) {
       const patternIndex = chunks.length % 3;
       const size = patternIndex === 0 ? 4 : 3;
-      chunks.push(filteredProducts.slice(i, i + size));
+      chunks.push(visibleProducts.slice(i, i + size));
       i += size;
     }
     return chunks;
-  }, [filteredProducts]);
+  }, [visibleProducts]);
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -419,7 +429,7 @@ function ShopAll() {
     url: 'https://hidewood.in/products',
     mainEntity: {
       '@type': 'ItemList',
-      itemListElement: filteredProducts.map((prod, index) => ({
+      itemListElement: filteredProducts.slice(0, 48).map((prod, index) => ({
         '@type': 'ListItem',
         position: index + 1,
         item: {
@@ -767,6 +777,18 @@ function ShopAll() {
 
                 return null;
               })}
+
+              {visibleProducts.length < filteredProducts.length && (
+                <div className="pt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + 48)}
+                    className="px-8 py-3 bg-black text-white font-mono text-xs uppercase font-bold tracking-widest hover:bg-neutral-800 transition-colors cursor-pointer"
+                  >
+                    Load More ({filteredProducts.length - visibleProducts.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -775,7 +797,7 @@ function ShopAll() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs">
             <div className="p-4 border border-black/10 bg-white">
               <span className="text-[10px] uppercase text-neutral-400 block mb-1">
-                // 01 100% PURE REAL LEATHER
+                {'// 01 100% PURE REAL LEATHER'}
               </span>
               <p className="text-black font-semibold uppercase">
                 All belts, wallets, bags, and jackets crafted from full-grain bovine hide. Zero cardboard core.
@@ -784,7 +806,7 @@ function ShopAll() {
 
             <div className="p-4 border border-black/10 bg-white">
               <span className="text-[10px] uppercase text-neutral-400 block mb-1">
-                // 02 FREE PERSONALIZATION
+                {'// 02 FREE PERSONALIZATION'}
               </span>
               <p className="text-black font-semibold uppercase">
                 Complimentary custom name initials stamped on leather goods upon request at checkout.
@@ -793,7 +815,7 @@ function ShopAll() {
 
             <div className="p-4 border border-black/10 bg-white">
               <span className="text-[10px] uppercase text-neutral-400 block mb-1">
-                // 03 FAST &amp; SAFE SHIPPING
+                {'// 03 FAST & SAFE SHIPPING'}
               </span>
               <p className="text-black font-semibold uppercase">
                 {freeShipText}, with easy returns on unused items.

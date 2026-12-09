@@ -7,7 +7,6 @@ import { config, ConfigError } from '../config';
  * In production a missing provider is an ERROR (never a silent "success"), so a broken setup is visible at once.
  */
 declare global {
-  // eslint-disable-next-line no-var
   var __hwSent: { kind: 'email' | 'sms'; to: string; subject?: string; text: string; at: number }[] | undefined;
 }
 

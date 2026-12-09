@@ -45,7 +45,31 @@ export async function createRefund(p: {
     }
     const key = p.key || `refund:${o.id}:${p.returnId || 'order'}:${amount}:${refunds.length}`;
     const existing = await tx.refund.findUnique({ where: { idempotencyKey: key } });
-    if (existing) return { existing } as const;
+    if (existing) {
+      if (existing.status !== 'FAILED') return { existing } as const;
+      const gwKey = `${key}:retry:${refunds.length}:${Date.now()}`;
+      const reset = await tx.refund.updateMany({
+        where: { id: existing.id, status: 'FAILED' },
+        data: {
+          amount: amount / 100,
+          gateway,
+          status: gateway === 'MANUAL' ? 'MANUAL_DUE' : 'PENDING',
+          reason: p.reason,
+          initiatedBy: p.initiatedBy,
+          gatewayRefundId: null,
+          failureReason: null,
+        },
+      });
+      if (reset.count === 0) {
+        const latest = await tx.refund.findUniqueOrThrow({ where: { id: existing.id } });
+        return { existing: latest } as const;
+      }
+      const retried = await tx.refund.findUniqueOrThrow({ where: { id: existing.id } });
+      await addEvent(tx, o.id, 'REFUND_INITIATED', `Refund of ${money(amount / 100, o.currency)} retried`, {
+        dedupeKey: `refund-retry:${retried.id}:${Date.now()}`,
+      });
+      return { refund: retried, order: o, amount, key: gwKey } as const;
+    }
     const refund = await tx.refund.create({
       data: {
         orderId: o.id,

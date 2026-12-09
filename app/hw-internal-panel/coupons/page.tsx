@@ -89,11 +89,13 @@ export default function AdminCouponsPage() {
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const lock = useRef(false);
 
   const load = useCallback(async () => {
     try {
       setList((await adminApi<{ coupons: Coupon[] }>('/api/admin/coupons')).coupons);
+      setNowMs(Date.now());
       setError('');
     } catch (e) {
       setError(errText(e));
@@ -291,7 +293,7 @@ export default function AdminCouponsPage() {
       ) : (
         <ul className="space-y-3">
           {list.map((c) => {
-            const expired = c.expiresAt && new Date(c.expiresAt).getTime() < Date.now();
+            const expired = c.expiresAt && new Date(c.expiresAt).getTime() < nowMs;
             return (
               <li key={c.id} className={`${cardCls} flex flex-wrap items-center justify-between gap-3`}>
                 <div className="min-w-0">

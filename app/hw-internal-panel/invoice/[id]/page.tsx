@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import AdminShell, { ErrorBox, Spinner, adminApi, errText } from '@/components/admin/AdminShell';

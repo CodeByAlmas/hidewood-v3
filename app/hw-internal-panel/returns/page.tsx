@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import AdminShell, { ErrorBox, Pill, Spinner, adminApi, btnDanger, btnGhost, btnPrimary, cardCls, errText, inputCls, useToast } from '@/components/admin/AdminShell';
+import { useAdminHref } from '@/components/admin/AdminBaseContext';
 import { fmtDate, money, moneyMinor, sizeLabel } from '@/lib/clientFormat';
 
 interface Ret {
@@ -35,6 +36,7 @@ interface Resp {
 const STATUSES = ['REQUESTED', 'APPROVED', 'RECEIVED', 'REFUNDED', 'REJECTED', 'CLOSED'];
 
 export default function AdminReturnsPage() {
+  const adminHref = useAdminHref();
   const toast = useToast();
   const [status, setStatus] = useState('REQUESTED');
   const [page, setPage] = useState(1);
@@ -109,7 +111,7 @@ export default function AdminReturnsPage() {
               <article key={r.id} className={cardCls}>
                 <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                   <div>
-                    <Link href={`/admin/orders/${r.orderId}`} className="font-mono text-sm font-bold underline underline-offset-2">
+                    <Link href={adminHref(`/orders/${r.orderId}`)} className="font-mono text-sm font-bold underline underline-offset-2">
                       {r.orderLabel}
                     </Link>
                     <p className="text-[11px] font-mono text-neutral-400">

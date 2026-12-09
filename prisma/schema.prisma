@@ -480,3 +480,23 @@ model CategoryTaxonomy {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
+
+model Combo {
+  id            String   @id @default(cuid())
+  title         String
+  subTitle      String   @default("")
+  originalPrice Float
+  comboPrice    Float
+  priceUsd      Float?
+  image         String
+  fallbackImage String?
+  tag           String   @default("Curated Set")
+  includedItems String[]
+  href          String   @default("/reservation")
+  active        Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([active, sortOrder])
+}

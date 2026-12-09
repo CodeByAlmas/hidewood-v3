@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyAdminToken } from '@/lib/adminAuth';
+import { adminGate } from '@/lib/adminApi';
 import crypto from 'crypto';
 import { normalizeSizes, productInputSchema, stockRowsFor } from '@/lib/productSchema';
 import { loadAvailability } from '@/lib/stock';
@@ -32,7 +33,7 @@ export async function GET(req?: NextRequest) {
       };
     });
     return NextResponse.json({ products: shaped }, { status: 200 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Fetch products error:', error);
     return NextResponse.json(
       { error: 'Failed to fetch catalog' },
@@ -44,9 +45,8 @@ export async function GET(req?: NextRequest) {
 // 2. POST: Create a new product in Neon DB (Strictly Admin Authorized)
 export async function POST(req: NextRequest) {
   try {
-    if (!verifyAdminToken(req)) {
-      return NextResponse.json({ error: 'Unauthorized Atelier Admin Access' }, { status: 401 });
-    }
+    const g = await adminGate(req);
+    if (g) return g;
 
     const rawBody = await req.json().catch(() => null);
     const checked = productInputSchema.safeParse(rawBody);
@@ -137,7 +137,7 @@ export async function POST(req: NextRequest) {
     await audit('admin', 'product.create', 'Product', newProduct.id, { name: newProduct.name });
 
     return NextResponse.json({ product: newProduct }, { status: 201 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Create product error:', error);
     return NextResponse.json(
       { error: 'Failed to create product' },

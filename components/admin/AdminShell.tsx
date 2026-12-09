@@ -2,13 +2,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, Loader2, LogOut, ShieldCheck } from 'lucide-react';
+import { useAdminHref } from './AdminBaseContext';
 
 export class AdminApiError extends Error {
   status: number;
-  data: any;
-  constructor(message: string, status: number, data?: any) {
+  data: unknown;
+  constructor(message: string, status: number, data?: unknown) {
     super(message);
     this.status = status;
     this.data = data;
@@ -16,7 +17,7 @@ export class AdminApiError extends Error {
 }
 
 /** JSON fetch for the admin APIs. A 401 anywhere sends the whole panel back to the login form. */
-export async function adminApi<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function adminApi<T = unknown>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -26,8 +27,8 @@ export async function adminApi<T = any>(path: string, opts: { method?: string; b
       cache: 'no-store',
       signal: opts.signal,
     });
-  } catch (e) {
-    if ((e as any)?.name === 'AbortError') throw e;
+  } catch (e: unknown) {
+    if ((e as { name?: string })?.name === 'AbortError') throw e;
     throw new AdminApiError('Network problem. Check the connection and try again.', 0);
   }
   const data = await res.json().catch(() => ({}));
@@ -41,24 +42,26 @@ export async function adminApi<T = any>(path: string, opts: { method?: string; b
 export const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
 const NAV = [
-  { href: '/admin', label: 'Dashboard', exact: true },
-  { href: '/admin/orders', label: 'Orders' },
-  { href: '/admin/returns', label: 'Returns' },
-  { href: '/admin/coupons', label: 'Coupons' },
-  { href: '/admin/inventory', label: 'Inventory' },
-  { href: '/admin/customers', label: 'Customers' },
-  { href: '/admin/inbox', label: 'Inbox' },
-  { href: '/admin/system', label: 'System' },
+  { subpath: '', label: 'Dashboard', exact: true },
+  { subpath: '/orders', label: 'Orders' },
+  { subpath: '/returns', label: 'Returns' },
+  { subpath: '/coupons', label: 'Coupons' },
+  { subpath: '/inventory', label: 'Inventory' },
+  { subpath: '/customers', label: 'Customers' },
+  { subpath: '/inbox', label: 'Inbox' },
+  { subpath: '/system', label: 'System' },
 ];
 
 export function AdminNav() {
   const path = usePathname() || '';
+  const adminHref = useAdminHref();
   return (
     <nav className="hw-admin-nav flex gap-1 overflow-x-auto" aria-label="Admin sections">
       {NAV.map((n) => {
-        const active = n.exact ? path === n.href : path === n.href || path.startsWith(`${n.href}/`);
+        const href = adminHref(n.subpath);
+        const active = n.exact ? path === href : path === href || path.startsWith(`${href}/`);
         return (
-          <Link key={n.href} href={n.href} aria-current={active ? 'page' : undefined} className={`px-3 py-2 text-[11px] font-mono uppercase font-bold whitespace-nowrap border ${active ? 'bg-white text-black border-white' : 'border-white/15 text-neutral-300 hover:border-white/50'}`}>
+          <Link key={href} href={href} aria-current={active ? 'page' : undefined} className={`px-3 py-2 text-[11px] font-mono uppercase font-bold whitespace-nowrap border ${active ? 'bg-white text-black border-white' : 'border-white/15 text-neutral-300 hover:border-white/50'}`}>
             {n.label}
           </Link>
         );
@@ -143,6 +146,8 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
 
 /** Wraps an admin page: checks the admin session, shows the login form when needed, adds the top bar. */
 export default function AdminShell({ title, children, actions }: { title: string; children: React.ReactNode; actions?: React.ReactNode }) {
+  const router = useRouter();
+  const adminHref = useAdminHref();
   const [auth, setAuth] = useState<'checking' | 'in' | 'out'>('checking');
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
@@ -183,6 +188,7 @@ export default function AdminShell({ title, children, actions }: { title: string
   const logout = async () => {
     await fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
     setAuth('out');
+    router.replace(adminHref(''));
   };
 
   if (auth === 'checking') {

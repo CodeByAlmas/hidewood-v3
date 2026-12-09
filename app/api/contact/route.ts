@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     const lines = [`From: ${name} <${email}>`, `Phone: ${phone || 'not given'}`];
     if (size) lines.push(`Size: ${size}`);
     lines.push(message);
-    await alertAdmin(`New customer message: ${topic}`, lines, `inquiry:${inquiry.id}`, '/admin/inbox').catch(() => {});
+    await alertAdmin(`New customer message: ${topic}`, lines, `inquiry:${inquiry.id}`, '/inbox').catch(() => {});
     await notifyContactReceived(inquiry.id, email, name).catch(() => {});
     return NextResponse.json({ success: true }, { status: 201 });
   } catch (e) {

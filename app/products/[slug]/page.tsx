@@ -4,7 +4,7 @@ import { imgFallback } from '@/lib/imgFallback';
 import React, { useState, useEffect, use, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion, AnimatePresence, useInView } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import {
   ArrowLeft,
   Plus,
@@ -13,10 +13,6 @@ import {
   ShoppingBag,
   Zap,
   ArrowUpRight,
-  Star,
-  Camera,
-  CheckCircle2,
-  X,
   Heart,
   Loader2,
   ShieldCheck,
@@ -347,7 +343,7 @@ export default function ProductDetailPage({ params }: PageProps) {
   const freeAbove = regionInfo?.shipping?.freeAbove;
   const freeShipLabel = freeAbove
     ? inIndia
-      ? `Free Delivery over â‚¹${freeAbove.toLocaleString('en-IN')}`
+      ? `Free Delivery over ₹${freeAbove.toLocaleString('en-IN')}`
       : `Free Shipping over $${freeAbove.toLocaleString('en-US')}`
     : 'Tracked Delivery';
   const sizeList = product?.sizes && product.sizes.length > 0 ? product.sizes : ['Free Size'];
@@ -639,7 +635,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                 {(!regionInfo || regionInfo.region === 'IN') && product.mrp && product.mrp > product.price && (
                   <>
                     <span className="text-sm font-mono text-neutral-400 line-through">
-                      â‚¹{product.mrp.toLocaleString('en-IN')}
+                      ₹{product.mrp.toLocaleString('en-IN')}
                     </span>
                     <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200">
                       Save {discountPercent}%
@@ -647,7 +643,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                   </>
                 )}
                 <span className="text-[11px] font-mono text-neutral-500 ml-auto">
-                  {inIndia ? `Incl. GST â€¢ ${freeShipLabel}` : freeShipLabel}
+                  {inIndia ? `Incl. GST • ${freeShipLabel}` : freeShipLabel}
                 </span>
               </div>
 
@@ -836,7 +832,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                   {expandedAccordion === 'specs' && (
                     <div className="pb-4 space-y-2 text-xs text-neutral-600 font-sans leading-relaxed">
                       <div><strong className="text-black font-medium">Build:</strong> {product.spec}</div>
-                      <div><strong className="text-black font-medium">Category:</strong> {product.category}{product.subCategory ? ` â€” ${product.subCategory}` : ''}</div>
+                      <div><strong className="text-black font-medium">Category:</strong> {product.category}{product.subCategory ? ` — ${product.subCategory}` : ''}</div>
                       <div><strong className="text-black font-medium">Personalisation:</strong> Want initials or a gift note? <Link href="/contact" className="underline">Write to us</Link> before you order.</div>
                     </div>
                   )}

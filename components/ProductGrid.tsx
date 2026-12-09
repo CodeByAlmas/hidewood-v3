@@ -8,6 +8,7 @@ import { Heart, Plus, Check, Bell, Loader2, Sparkles } from 'lucide-react';
 import { useCartStore } from '@/store/useCartStore';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useRegion } from '@/context/RegionContext';
+import { sizeLabel } from '@/lib/clientFormat';
 
 export interface Product {
   id: string;
@@ -197,7 +198,7 @@ function ProductItem({
                 ) : (
                   <>
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Quick Add &bull; 34&quot;</span>
+                    <span>Quick Add &bull; {sizeLabel(prod.sizes?.[0] || 'Free Size')}</span>
                   </>
                 )}
               </button>
@@ -245,6 +246,7 @@ export default function ProductGrid({
   products: initialProducts,
   onSelectProduct,
 }: ProductGridProps) {
+  const { freeShipText } = useRegion();
   const [liveCatalog, setLiveCatalog] = useState<Product[]>(initialProducts || []);
   const [isLoading, setIsLoading] = useState(!initialProducts || initialProducts.length === 0);
 
@@ -323,7 +325,7 @@ export default function ProductGrid({
             </h2>
           </div>
           <p className="text-[10px] sm:text-xs text-neutral-500 font-medium font-mono">
-            Free Delivery Over ₹5,000 Across India &bull; Craftsmanship Warranty
+            {freeShipText} &bull; Craftsmanship Warranty
           </p>
         </motion.div>
 

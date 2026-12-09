@@ -20,8 +20,9 @@ export async function issueOtp(p: {
   target: string;
   userId?: string | null;
 }): Promise<{ ok: true; code: string; id: string } | { ok: false; retryAfterSec: number }> {
+  const scope = p.purpose === 'COD_PHONE' && p.userId ? { target: p.target, purpose: p.purpose, userId: p.userId } : { target: p.target, purpose: p.purpose };
   const recent = await prisma.otpChallenge.findFirst({
-    where: { target: p.target, purpose: p.purpose },
+    where: scope,
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true },
   });
@@ -34,7 +35,7 @@ export async function issueOtp(p: {
   const id = `otp_${randomToken(12)}`;
   await prisma.$transaction([
     prisma.otpChallenge.updateMany({
-      where: { target: p.target, purpose: p.purpose, consumedAt: null },
+      where: { ...scope, consumedAt: null },
       data: { consumedAt: new Date() },
     }),
     prisma.otpChallenge.create({
@@ -57,10 +58,10 @@ export type OtpResult =
   | { ok: true; userId: string | null }
   | { ok: false; reason: 'NONE' | 'EXPIRED' | 'INVALID' | 'TOO_MANY'; attemptsLeft?: number };
 
-export async function verifyOtp(p: { purpose: OtpPurpose; target: string; code: string }): Promise<OtpResult> {
+export async function verifyOtp(p: { purpose: OtpPurpose; target: string; code: string; userId?: string }): Promise<OtpResult> {
   const code = String(p.code || '').replace(/\D/g, '');
   const ch = await prisma.otpChallenge.findFirst({
-    where: { target: p.target, purpose: p.purpose, consumedAt: null },
+    where: { target: p.target, purpose: p.purpose, consumedAt: null, ...(p.userId !== undefined ? { userId: p.userId } : {}) },
     orderBy: { createdAt: 'desc' },
   });
   if (!ch) return { ok: false, reason: 'NONE' };

@@ -14,6 +14,7 @@ import TiltedTilesReviews from '@/components/TiltedTilesReviews';
 import DropReservationBanner from '@/components/DropReservationBanner';
 import ComboSection from '@/components/ComboSection';
 import { useAtelierTransition } from '@/context/TransitionContext';
+import { useRegion } from '@/context/RegionContext';
 
 interface Product {
   id: string;
@@ -30,6 +31,7 @@ interface Product {
 let hasPreloadedInCurrentSession = false;
 
 export default function HomePage() {
+  const { region } = useRegion();
   const { navigateTo } = useAtelierTransition();
   const [preloaderDone, setPreloaderDone] = useState(hasPreloadedInCurrentSession);
   const [liveProducts, setLiveProducts] = useState<Product[]>([]);
@@ -74,9 +76,9 @@ export default function HomePage() {
     '@graph': [
       {
         '@type': 'Store',
-        '@id': 'https://hidewood.in/#store',
+        '@id': `${region === 'GLOBAL' ? 'https://hidewood.com' : 'https://hidewood.in'}/#store`,
         name: 'HIDEWOOD Kanpur Atelier',
-        url: 'https://hidewood.in',
+        url: region === 'GLOBAL' ? 'https://hidewood.com' : 'https://hidewood.in',
         description:
           '100% full-grain leather belts, solid brass buckles, wallets, and handcrafted accessories made in Kanpur, India.',
         priceRange: '$$$', // currency-neutral: the same page is served on .in and .com
@@ -109,7 +111,7 @@ export default function HomePage() {
 
           <CategoryRunway
             isReady={preloaderDone}
-            onSelectSubCategory={(_subId) => {
+            onSelectSubCategory={() => {
               const target = document.getElementById('archive');
               if (target) target.scrollIntoView({ behavior: 'smooth' });
             }}

@@ -116,7 +116,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         return r.ok ? ok({ ok: true, refund: r.refund }) : fail(r.error, 409);
       }
       case 'refund-paid': {
-        const r = await markManualRefundPaid(a.refundId, a.reference);
+        const r = await markManualRefundPaid(a.refundId, a.reference, id);
         await audit('admin', 'order.refund-paid', 'Order', id, { label, refundId: a.refundId, reference: a.reference, ok: r.ok }, ip);
         return r.ok ? ok({ ok: true }) : fail(r.error, 409);
       }

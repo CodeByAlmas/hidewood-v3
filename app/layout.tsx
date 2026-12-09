@@ -165,8 +165,8 @@ function GlobalLinkInterceptor({ children }: { children: React.ReactNode }) {
         anchor.hasAttribute('download') ||
         (anchor.target && anchor.target !== '_self') ||
         anchor.origin !== window.location.origin || // other sites, mailto:, tel: ...
-        anchor.pathname.startsWith('/admin') ||
-        window.location.pathname.startsWith('/admin')
+        Boolean(anchor.closest('.hw-admin-root')) ||
+        Boolean(document.querySelector('.hw-admin-root'))
       ) {
         return;
       }

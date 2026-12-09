@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { verifyAdminToken } from '@/lib/adminAuth';
+import { adminGate } from '@/lib/adminApi';
 import { normalizeSizes, productUpdateSchema } from '@/lib/productSchema';
 import { audit } from '@/lib/audit';
 
@@ -11,9 +11,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    if (!verifyAdminToken(req)) {
-      return NextResponse.json({ error: 'Unauthorized Atelier Admin Access' }, { status: 401 });
-    }
+    const g = await adminGate(req);
+    if (g) return g;
 
     const { id } = await params;
     const checked = productUpdateSchema.safeParse(await req.json().catch(() => null));
@@ -51,8 +50,8 @@ export async function PUT(
     await audit('admin', 'product.update', 'Product', id, { fields: Object.keys(body) });
 
     return NextResponse.json({ product: updatedProduct }, { status: 200 });
-  } catch (error: any) {
-    if (error?.code === 'P2025') return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+  } catch (error: unknown) {
+    if ((error as { code?: string })?.code === 'P2025') return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     console.error('Update product error:', error);
     return NextResponse.json(
       { error: 'Failed to update product' },
@@ -66,9 +65,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    if (!verifyAdminToken(req)) {
-      return NextResponse.json({ error: 'Unauthorized Atelier Admin Access' }, { status: 401 });
-    }
+    const g = await adminGate(req);
+    if (g) return g;
 
     const { id } = await params;
 
@@ -81,8 +79,8 @@ export async function DELETE(
       { message: 'Product deleted permanently from database.' },
       { status: 200 }
     );
-  } catch (error: any) {
-    if (error?.code === 'P2025') return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+  } catch (error: unknown) {
+    if ((error as { code?: string })?.code === 'P2025') return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     console.error('Delete product error:', error);
     return NextResponse.json(
       { error: 'Failed to delete product' },

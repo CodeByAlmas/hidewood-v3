@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, ArrowRight, Sparkles } from 'lucide-react';
 import Navbar from './Navbar';
 
 // 1. Custom Typewriter Hook
@@ -11,10 +11,9 @@ export function useTypewriter(text: string, speed: number = 38, startDelay: numb
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
     let intervalId: NodeJS.Timeout;
 
-    timeoutId = setTimeout(() => {
+    const timeoutId: NodeJS.Timeout = setTimeout(() => {
       let index = 0;
       intervalId = setInterval(() => {
         if (index < text.length) {

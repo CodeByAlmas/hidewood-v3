@@ -76,12 +76,19 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
     }
   }
 
-  // Merge duplicate lines (same product + size + colour) so quantity limits cannot be dodged by splitting
+  const keys = [...new Set(input.items.map((l) => l.productKey))];
+  const products = await prisma.product.findMany({
+    where: { OR: [{ id: { in: keys } }, { slug: { in: keys } }] },
+  });
+
+  // Merge duplicate lines AFTER resolving product id/slug so mixing id + slug cannot dodge maxQtyPerLine.
   const merged = new Map<string, CartItemInput>();
   for (const it of input.items) {
-    const key = `${it.productKey}|${it.size.toLowerCase()}|${(it.color || '').toLowerCase()}`;
+    const p = products.find((x) => x.id === it.productKey || x.slug === it.productKey);
+    if (!p) throw new QuoteError('One of the products in your bag is no longer available.');
+    const key = `${p.id}|${it.size.toLowerCase()}|${(it.color || '').toLowerCase()}`;
     const prev = merged.get(key);
-    merged.set(key, prev ? { ...prev, quantity: prev.quantity + it.quantity } : { ...it });
+    merged.set(key, prev ? { ...prev, productKey: p.id, quantity: prev.quantity + it.quantity } : { ...it, productKey: p.id });
   }
   const lines = [...merged.values()];
   if (lines.some((l) => l.quantity > config.maxQtyPerLine)) {
@@ -91,10 +98,6 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
     throw new QuoteError(`You can order at most ${config.maxUnitsPerOrder} items at once.`);
   }
 
-  const keys = [...new Set(lines.map((l) => l.productKey))];
-  const products = await prisma.product.findMany({
-    where: { OR: [{ id: { in: keys } }, { slug: { in: keys } }] },
-  });
   const availability = await loadAvailability(prisma, products);
   const rates = region === 'GLOBAL' ? await getFxRates() : FX_RATES;
 

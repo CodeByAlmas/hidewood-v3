@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ExternalLink, FileText, Loader2 } from 'lucide-react';
 import AdminShell, { ErrorBox, Pill, Spinner, adminApi, btnDanger, btnGhost, btnPrimary, cardCls, errText, inputCls, labelCls, useToast } from '@/components/admin/AdminShell';
+import { useAdminHref } from '@/components/admin/AdminBaseContext';
 import { fmtDate, money, moneyMinor, prettyPhone, sizeLabel } from '@/lib/clientFormat';
 
 interface Detail {
@@ -31,7 +32,39 @@ function Row({ k, children }: { k: string; children: React.ReactNode }) {
   );
 }
 
+function ConfirmAction({
+  k,
+  activeConfirm,
+  busy,
+  label,
+  onYes,
+  onCancel,
+  danger,
+}: {
+  k: string;
+  activeConfirm: string;
+  busy: string;
+  label: string;
+  onYes: () => void;
+  onCancel: () => void;
+  danger?: boolean;
+}) {
+  if (activeConfirm !== k) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-xs font-mono">
+      <span className="text-amber-300">{label}</span>
+      <button type="button" onClick={onYes} disabled={!!busy} className={danger ? btnDanger : btnPrimary}>
+        {busy === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Yes, do it
+      </button>
+      <button type="button" onClick={onCancel} disabled={!!busy} className={btnGhost}>
+        No
+      </button>
+    </span>
+  );
+}
+
 export default function AdminOrderDetailPage() {
+  const adminHref = useAdminHref();
   const { id } = useParams<{ id: string }>();
   const toast = useToast();
   const [d, setD] = useState<Detail | null>(null);
@@ -98,24 +131,11 @@ export default function AdminOrderDetailPage() {
   const refundInvalid = amountNum !== undefined && (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > refundMax + 1e-9);
   const trackingBad = trackingUrl.trim() !== '' && !/^https?:\/\/\S+$/i.test(trackingUrl.trim());
 
-  const Confirm = ({ k, label, onYes, danger }: { k: string; label: string; onYes: () => void; danger?: boolean }) =>
-    confirm === k ? (
-      <span className="inline-flex flex-wrap items-center gap-2 text-xs font-mono">
-        <span className="text-amber-300">{label}</span>
-        <button type="button" onClick={onYes} disabled={!!busy} className={danger ? btnDanger : btnPrimary}>
-          {busy === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Yes, do it
-        </button>
-        <button type="button" onClick={() => setConfirm('')} disabled={!!busy} className={btnGhost}>
-          No
-        </button>
-      </span>
-    ) : null;
-
   return (
     <AdminShell
       title={o ? `Order ${o.label}` : 'Order'}
       actions={
-        <Link href="/admin/orders" className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase text-neutral-400 hover:text-white">
+        <Link href={adminHref('/orders')} className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase text-neutral-400 hover:text-white">
           <ArrowLeft className="w-3.5 h-3.5" /> All orders
         </Link>
       }
@@ -224,7 +244,7 @@ export default function AdminOrderDetailPage() {
                   {d.customer.isBlocked ? 'Account blocked. ' : ''}
                   {d.customer.codBlocked ? 'COD blocked. ' : ''}
                   COD failures: {d.customer.codFailures}.{' '}
-                  <Link href={`/admin/customers?q=${encodeURIComponent(d.customer.email)}`} className="underline">
+                  <Link href={adminHref(`/customers?q=${encodeURIComponent(d.customer.email)}`)} className="underline">
                     Open customer
                   </Link>
                 </p>
@@ -278,7 +298,7 @@ export default function AdminOrderDetailPage() {
                 <div className="space-y-2">
                   {!d.shiprocket && <p className="text-[11px] font-mono text-amber-300">Shiprocket is not configured on the server. Use manual shipping below.</p>}
                   {confirm === 'ship' ? (
-                    <Confirm k="ship" label="Create the Shiprocket shipment and assign a courier?" onYes={() => run('ship', { action: 'ship' }, 'Shipment created. AWB assigned.')} />
+                    <ConfirmAction k="ship" activeConfirm={confirm} busy={busy} onCancel={() => setConfirm('')} label="Create the Shiprocket shipment and assign a courier?" onYes={() => run('ship', { action: 'ship' }, 'Shipment created. AWB assigned.')} />
                   ) : (
                     <button type="button" disabled={!!busy || !d.shiprocket} onClick={() => setConfirm('ship')} className={btnPrimary}>
                       Ship with Shiprocket
@@ -309,8 +329,8 @@ export default function AdminOrderDetailPage() {
 
               {(d.actions.markDelivered || d.actions.markRto) && (
                 <div className="flex flex-wrap gap-2 items-center">
-                  {d.actions.markDelivered && (confirm === 'delivered' ? <Confirm k="delivered" label="Mark as delivered?" onYes={() => run('delivered', { action: 'mark-delivered' }, 'Marked as delivered.')} /> : <button type="button" disabled={!!busy} onClick={() => setConfirm('delivered')} className={btnGhost}>Mark delivered</button>)}
-                  {d.actions.markRto && (confirm === 'rto' ? <Confirm k="rto" danger label="Parcel is returning to us (RTO)?" onYes={() => run('rto', { action: 'mark-rto' }, 'Marked as returned to origin.')} /> : <button type="button" disabled={!!busy} onClick={() => setConfirm('rto')} className={btnGhost}>Mark RTO</button>)}
+                  {d.actions.markDelivered && (confirm === 'delivered' ? <ConfirmAction k="delivered" activeConfirm={confirm} busy={busy} onCancel={() => setConfirm('')} label="Mark as delivered?" onYes={() => run('delivered', { action: 'mark-delivered' }, 'Marked as delivered.')} /> : <button type="button" disabled={!!busy} onClick={() => setConfirm('delivered')} className={btnGhost}>Mark delivered</button>)}
+                  {d.actions.markRto && (confirm === 'rto' ? <ConfirmAction k="rto" activeConfirm={confirm} busy={busy} onCancel={() => setConfirm('')} danger label="Parcel is returning to us (RTO)?" onYes={() => run('rto', { action: 'mark-rto' }, 'Marked as returned to origin.')} /> : <button type="button" disabled={!!busy} onClick={() => setConfirm('rto')} className={btnGhost}>Mark RTO</button>)}
                 </div>
               )}
 
@@ -321,8 +341,11 @@ export default function AdminOrderDetailPage() {
                   {refundInvalid && <p className="text-[11px] font-mono text-red-400">Enter an amount between 0 and {refundMax.toFixed(2)}.</p>}
                   <input value={refundReason} onChange={(e) => setRefundReason(e.target.value)} maxLength={200} placeholder="Reason (required)" className={inputCls} />
                   {confirm === 'refund' ? (
-                    <Confirm
+                    <ConfirmAction
                       k="refund"
+                      activeConfirm={confirm}
+                      busy={busy}
+                      onCancel={() => setConfirm('')}
                       danger
                       label={`Refund ${amountNum !== undefined ? money(amountNum, cur) : moneyMinor(d.refundableMinor, cur)}?`}
                       onYes={() =>
@@ -342,7 +365,7 @@ export default function AdminOrderDetailPage() {
                   <label className={labelCls}>Cancel order (paid online orders are refunded automatically)</label>
                   <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} maxLength={200} placeholder="Reason (required)" className={inputCls} />
                   {confirm === 'cancel' ? (
-                    <Confirm k="cancel" danger label="Cancel this order and release the stock?" onYes={() => run('cancel', { action: 'cancel', reason: cancelReason.trim() }, 'Order cancelled.', () => setCancelReason(''))} />
+                    <ConfirmAction k="cancel" activeConfirm={confirm} busy={busy} onCancel={() => setConfirm('')} danger label="Cancel this order and release the stock?" onYes={() => run('cancel', { action: 'cancel', reason: cancelReason.trim() }, 'Order cancelled.', () => setCancelReason(''))} />
                   ) : (
                     <button type="button" disabled={!!busy || cancelReason.trim().length < 3} onClick={() => setConfirm('cancel')} className={btnDanger}>
                       Cancel order
@@ -397,7 +420,7 @@ export default function AdminOrderDetailPage() {
                     <ul className="space-y-1.5 mb-4 text-xs font-mono">
                       {d.returns.map((r) => (
                         <li key={r.id} className="flex items-center justify-between gap-2">
-                          <Link href="/admin/returns" className="underline">
+                          <Link href={adminHref('/returns')} className="underline">
                             {fmtDate(r.createdAt)} - {r.reason}
                           </Link>
                           <Pill value={r.status} />
@@ -412,7 +435,7 @@ export default function AdminOrderDetailPage() {
                     <ul className="space-y-1.5 text-xs font-mono">
                       {d.invoices.map((v) => (
                         <li key={v.id}>
-                          <Link href={`/admin/invoice/${v.id}`} className="inline-flex items-center gap-1.5 underline">
+                          <Link href={adminHref(`/invoice/${v.id}`)} className="inline-flex items-center gap-1.5 underline">
                             <FileText className="w-3.5 h-3.5" /> {KIND[v.kind] || 'Invoice'} {v.number}
                           </Link>
                         </li>

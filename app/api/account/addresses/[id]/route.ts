@@ -17,6 +17,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const parsed = addressBookSchema(getRegion(req.headers)).safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: firstError(parsed.error) }, 400);
   const { _ship, isDefault, ...d } = parsed.data;
+  void _ship;
 
   const updated = await prisma.$transaction(async (tx) => {
     if (isDefault === true) await tx.address.updateMany({ where: { userId: a.user.id }, data: { isDefault: false } });

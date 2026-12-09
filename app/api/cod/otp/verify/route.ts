@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const r = await verifyOtp({ purpose: 'COD_PHONE', target: phone, code });
+    const r = await verifyOtp({ purpose: 'COD_PHONE', target: phone, code, userId: user.id });
     // the code must have been issued to THIS customer (somebody else asking for a code for this number cannot reuse it)
     if (!r.ok || r.userId !== user.id) {
       if (!r.ok) {

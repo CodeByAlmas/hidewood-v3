@@ -1,4 +1,4 @@
-import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, call, rid, sent, world, fresh, placeInOrder, placeComOrder, HOST_COM, HOST_IN } from './harness';
+import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, call, rid, sent, world, fresh, placeInOrder, placeComOrder, rzpWebhook, rzpPayment, HOST_COM, HOST_IN } from './harness';
 import { processOutbox } from '@/lib/notify/outbox';
 
 const H = async (p: string) => (await import(p)) as any;
@@ -10,6 +10,8 @@ const M = {
   products: '@/app/api/products/route',
   region: '@/app/api/region/route',
   quote: '@/app/api/checkout/quote/route',
+  combos: '@/app/api/combos/route',
+  comboId: '@/app/api/combos/[id]/route',
 };
 type O = { ip?: string; host?: string; admin?: boolean };
 async function post(mod: string, body: unknown, o: O = {}) {
@@ -201,6 +203,221 @@ async function main() {
       assert.equal(s.status, 'PENDING', 'an order that could not be checked must never be cancelled on a guess');
       assert.ok(s.expiresAt && s.expiresAt.getTime() > Date.now(), 'it must be retried later, not every run');
     }
+  });
+
+  section('Combos DB persistence, validation, and admin authorization');
+  await test('combos CRUD is admin-only, validates input, persists across reads, and respects active visibility', async () => {
+    const combosMod = await H(M.combos);
+    const comboIdMod = await H(M.comboId);
+    const title = 'Test Executive Combo ' + rid();
+    let createdId = '';
+    try {
+      const unauthPost = await call(combosMod.POST, '/api/combos', { method: 'POST', admin: false, body: { title, originalPrice: 5000, comboPrice: 3999, image: '/belt-macro.png' } });
+      assert.equal(unauthPost.status, 401);
+
+      const unauthAll = await call(combosMod.GET, '/api/combos?all=1', { method: 'GET', admin: false });
+      assert.equal(unauthAll.status, 401);
+
+      const badImg = await call(combosMod.POST, '/api/combos', { method: 'POST', admin: true, body: { title, originalPrice: 5000, comboPrice: 3999, image: 'http://insecure.example/x.png' } });
+      assert.equal(badImg.status, 400);
+
+      const created = await call(combosMod.POST, '/api/combos', {
+        method: 'POST',
+        admin: true,
+        body: {
+          title,
+          subTitle: 'Belt + Wallet Set',
+          originalPrice: 5000,
+          comboPrice: 3999,
+          priceUsd: 65,
+          image: '/belt-macro.png',
+          tag: 'QA Bundle',
+          includedItems: ['Belt', 'Wallet'],
+          active: true,
+          sortOrder: 1,
+        },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      createdId = created.body.combo.id;
+      assert.equal(created.body.combo.priceUsd, 65);
+
+      const pubList1 = await call(combosMod.GET, '/api/combos', { method: 'GET', admin: false });
+      assert.equal(pubList1.status, 200);
+      assert.ok(pubList1.body.combos.some((c: any) => c.id === createdId), 'created active combo must appear on public list');
+
+      const unauthPut = await call(comboIdMod.PUT, `/api/combos/${createdId}`, { method: 'PUT', admin: false, body: { comboPrice: 1 } }, { params: Promise.resolve({ id: createdId }) });
+      assert.equal(unauthPut.status, 401);
+
+      const updated = await call(
+        comboIdMod.PUT,
+        `/api/combos/${createdId}`,
+        { method: 'PUT', admin: true, body: { active: false, priceUsd: null, comboPrice: 3499 } },
+        { params: Promise.resolve({ id: createdId }) }
+      );
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.combo.active, false);
+      assert.equal(updated.body.combo.priceUsd, null);
+      assert.equal(updated.body.combo.comboPrice, 3499);
+
+      const pubList2 = await call(combosMod.GET, '/api/combos', { method: 'GET', admin: false });
+      assert.ok(!pubList2.body.combos.some((c: any) => c.id === createdId), 'hidden combo must not appear on public list');
+
+      const admList = await call(combosMod.GET, '/api/combos?all=1', { method: 'GET', admin: true });
+      assert.ok(admList.body.combos.some((c: any) => c.id === createdId), 'admin ?all=1 must include hidden combos');
+
+      const unauthDel = await call(comboIdMod.DELETE, `/api/combos/${createdId}`, { method: 'DELETE', admin: false }, { params: Promise.resolve({ id: createdId }) });
+      assert.equal(unauthDel.status, 401);
+
+      const del = await call(comboIdMod.DELETE, `/api/combos/${createdId}`, { method: 'DELETE', admin: true }, { params: Promise.resolve({ id: createdId }) });
+      assert.equal(del.status, 200);
+      const deletedId = createdId;
+      createdId = '';
+
+      const delAgain = await call(comboIdMod.DELETE, `/api/combos/${deletedId}`, { method: 'DELETE', admin: true }, { params: Promise.resolve({ id: deletedId }) });
+      assert.equal(delAgain.status, 404);
+    } finally {
+      if (createdId) await prisma.combo.delete({ where: { id: createdId } }).catch(() => {});
+    }
+  });
+
+  section('Admin route configuration validation');
+  await test('getAdminBasePath fails closed on missing, short, reserved, or admin-prefixed paths', async () => {
+    const { getAdminBasePath } = await import('@/lib/adminRoute');
+    const prev = process.env.ADMIN_ROUTE_PATH;
+    try {
+      delete process.env.ADMIN_ROUTE_PATH;
+      assert.equal(getAdminBasePath(), null);
+      process.env.ADMIN_ROUTE_PATH = 'admin-secret';
+      assert.equal(getAdminBasePath(), null);
+      process.env.ADMIN_ROUTE_PATH = '/products';
+      assert.equal(getAdminBasePath(), null);
+      process.env.ADMIN_ROUTE_PATH = 'short';
+      assert.equal(getAdminBasePath(), null);
+      process.env.ADMIN_ROUTE_PATH = 'Vault-Custom-9x2K';
+      assert.equal(getAdminBasePath(), '/vault-custom-9x2k');
+    } finally {
+      if (prev === undefined) delete process.env.ADMIN_ROUTE_PATH;
+      else process.env.ADMIN_ROUTE_PATH = prev;
+    }
+  });
+
+  section('Phase 2 security & edge-case regressions');
+  await test('buildQuote merges id + slug lines before enforcing maxQtyPerLine and stock reserve/release matches size case-insensitively', async () => {
+    const prod = await prisma.product.create({
+      data: {
+        name: `P2 Edge ${rid()}`,
+        slug: `p2-edge-${rid()}`,
+        category: 'Classic Belts',
+        price: 1800,
+        mrp: 2000,
+        priceUsd: 40,
+        sizes: ['M'],
+        inStock: true,
+        stockCount: null,
+        images: ['/belt-macro.png'],
+        coverPrimary: '/belt-macro.png',
+        description: 'Edge test',
+        spec: 'Full grain',
+        stock: { create: [{ size: 'm', quantity: 20 }] },
+      },
+    });
+    const rSplit = await post(
+      M.quote,
+      {
+        items: [
+          { productKey: prod.id, size: 'M', quantity: 6 },
+          { productKey: prod.slug, size: 'M', quantity: 6 },
+        ],
+      },
+      { host: HOST_IN }
+    );
+    assert.equal(rSplit.status, 400);
+
+    const { reserveStock, releaseStock } = await import('@/lib/stock');
+    await prisma.$transaction(async (tx) => {
+      const res = await reserveStock(tx, [{ productId: prod.id, size: 'M', quantity: 2 }]);
+      assert.equal(res.ok, true);
+      const afterHold = await tx.productStock.findUniqueOrThrow({ where: { productId_size: { productId: prod.id, size: 'm' } } });
+      assert.equal(afterHold.quantity, 18);
+      await releaseStock(tx, [{ productId: prod.id, size: 'M', quantity: 2 }]);
+      const afterRel = await tx.productStock.findUniqueOrThrow({ where: { productId_size: { productId: prod.id, size: 'm' } } });
+      assert.equal(afterRel.quantity, 20);
+    });
+  });
+
+  await test('verifyAdminToken returns false on malformed cookie encoding and markManualRefundPaid enforces orderId', async () => {
+    const { verifyAdminToken } = await import('@/lib/adminAuth');
+    const req = new Request('http://localhost/api/admin/orders', { headers: { cookie: 'hw_admin=%E0%A4%A' } });
+    assert.equal(verifyAdminToken(req), false);
+
+    const u = await mkUser();
+    const o1 = await prisma.order.create({
+      data: {
+        userId: u.id, customerEmail: u.email, shippingAddr: {}, region: 'IN', shippingCountry: 'IN',
+        subtotal: 1000, totalAmount: 1000, currency: 'INR', paymentMethod: 'COD', paymentGateway: 'COD',
+        status: 'DELIVERED', deliveredAt: new Date(), paidAt: new Date(),
+      },
+    });
+    const o2 = await prisma.order.create({
+      data: {
+        userId: u.id, customerEmail: u.email, shippingAddr: {}, region: 'IN', shippingCountry: 'IN',
+        subtotal: 1000, totalAmount: 1000, currency: 'INR', paymentMethod: 'COD', paymentGateway: 'COD',
+        status: 'DELIVERED', deliveredAt: new Date(), paidAt: new Date(),
+      },
+    });
+    const { createRefund } = await import('@/lib/refunds');
+    const { markManualRefundPaid } = await import('@/lib/adminOps');
+    const rf = await createRefund({ orderId: o2.id, amountMinor: 50000, reason: 'Manual', initiatedBy: 'ADMIN' });
+    assert.equal(rf.ok, true);
+    if (rf.ok) {
+      const wrongOrder = await markManualRefundPaid(rf.refund.id, 'UTR1', o1.id);
+      assert.equal(wrongOrder.ok, false);
+      const rightOrder = await markManualRefundPaid(rf.refund.id, 'UTR1', o2.id);
+      assert.equal(rightOrder.ok, true);
+    }
+  });
+
+  await test('COD OTP is scoped per userId and failed return refund actually retries gateway', async () => {
+    const uA = await mkUser();
+    const uB = await mkUser();
+    const phone = '+9198' + String(Math.floor(10000000 + Math.random() * 89999999));
+    const { issueOtp, verifyOtp } = await import('@/lib/auth/otp');
+    const issued = await issueOtp({ purpose: 'COD_PHONE', channel: 'SMS', target: phone, userId: uA.id });
+    assert.equal(issued.ok, true);
+    const badB = await verifyOtp({ purpose: 'COD_PHONE', target: phone, code: '000000', userId: uB.id });
+    assert.deepEqual(badB, { ok: false, reason: 'NONE' });
+    if (issued.ok) {
+      const goodA = await verifyOtp({ purpose: 'COD_PHONE', target: phone, code: issued.code, userId: uA.id });
+      assert.equal(goodA.ok, true);
+    }
+
+    const p = await mkProduct({ price: 2000, pool: 5 });
+    const placed = await placeInOrder(uA, p);
+    const payHook = await rzpWebhook('payment.captured', { payment: { entity: rzpPayment(placed) } });
+    assert.equal(payHook.status, 200);
+    const oId = placed.id;
+    await prisma.order.update({ where: { id: oId }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
+    const ord = await fresh(oId);
+    const { requestReturn, decideReturn, receiveReturn, refundReturn } = await import('@/lib/returns');
+    const ret = await requestReturn({
+      userId: uA.id,
+      orderId: oId,
+      items: [{ orderItemId: ord.items[0].id, quantity: 1 }],
+      reason: 'Size / fit is not right',
+    });
+    await decideReturn(ret.id, 'APPROVE');
+    await receiveReturn(ret.id, true);
+
+    world.rzpRefundFail = true;
+    await assert.rejects(() => refundReturn(ret.id, { by: 'ADMIN' }));
+    const failedRow = await prisma.refund.findUniqueOrThrow({ where: { idempotencyKey: `refund:return:${ret.id}` } });
+    assert.equal(failedRow.status, 'FAILED');
+
+    world.rzpRefundFail = false;
+    const retried = await refundReturn(ret.id, { by: 'ADMIN' });
+    const afterRow = await prisma.refund.findUniqueOrThrow({ where: { id: retried.id } });
+    assert.equal(afterRow.status, 'PROCESSED');
+    assert.equal((await prisma.returnRequest.findUniqueOrThrow({ where: { id: ret.id } })).status, 'REFUNDED');
   });
 }
 

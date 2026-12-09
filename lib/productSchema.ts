@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const money = z.coerce.number().finite().positive().max(10_000_000);
 const optMoney = z.preprocess((v) => (v === '' || v === null ? undefined : v), money.optional());
+const optNullableMoney = z.preprocess((v) => (v === undefined ? undefined : v === '' || v === null ? null : v), money.nullable().optional());
 const stock = z.preprocess(
   (v) => (v === '' || v === undefined ? undefined : v === null ? null : v),
   z.coerce.number().int().min(0).max(100000).nullable().optional()
@@ -14,7 +15,7 @@ export const productInputSchema = z.object({
   subCategory: text(80).optional().nullable(),
   mrp: optMoney,
   price: money,
-  priceUsd: optMoney.nullable().optional(),
+  priceUsd: optNullableMoney,
   stockCount: stock,
   isNewArrival: z.boolean().optional(),
   coverPrimary: text(500).optional().nullable(),

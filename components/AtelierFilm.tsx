@@ -49,6 +49,10 @@ export default function AtelierFilm({ isReady = true }: AtelierFilmProps) {
   const [hasTriggered, setHasTriggered] = useState(false);
   const sectionRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const isPlayingRef = useRef(isPlaying);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
   const current = CHANNELS[activeChannel];
 
@@ -74,7 +78,7 @@ export default function AtelierFilm({ isReady = true }: AtelierFilmProps) {
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.currentTime = 0;
-      if (isPlaying) {
+      if (isPlayingRef.current) {
         videoRef.current.play().catch(() => {});
       }
     }

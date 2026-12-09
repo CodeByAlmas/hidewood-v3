@@ -154,6 +154,7 @@ function StyleCard({ item }: { item: StyleCollection }) {
 }
 
 export default function PopularCollections() {
+  const { freeShipText } = useRegion();
   return (
     <section
       aria-label="Popular Curated Leather Collections"
@@ -176,7 +177,7 @@ export default function PopularCollections() {
 
           <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto">
             <p className="text-[10px] sm:text-xs text-neutral-500 font-medium font-mono">
-              Pure Full-Grain Leather &bull; Free Delivery Over ₹5,000
+              Pure Full-Grain Leather &bull; {freeShipText}
             </p>
             <Link
               href="/products"

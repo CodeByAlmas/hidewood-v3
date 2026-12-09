@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { TextRoll } from './Navbar';
+import { useRegion } from '@/context/RegionContext';
 
 interface LifestyleBannerItem {
   id: string;
@@ -156,6 +157,8 @@ function ConveyerCard({ banner }: { banner: LifestyleBannerItem }) {
 }
 
 export default function LifestyleBanners() {
+  const { region, freeShipText } = useRegion();
+  const siteBase = region === 'GLOBAL' ? 'https://hidewood.com' : 'https://hidewood.in';
   const geoSchema = {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
@@ -166,7 +169,7 @@ export default function LifestyleBanners() {
       position: idx + 1,
       name: cat.title,
       description: cat.subtitle,
-      url: `https://hidewood.in${cat.link}`,
+      url: `${siteBase}${cat.link}`,
     })),
   };
 
@@ -235,7 +238,7 @@ export default function LifestyleBanners() {
 
             <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto font-mono text-[10px] sm:text-xs">
               <span className="text-neutral-500 font-medium">
-                Free Delivery Over ₹5,000
+                {freeShipText}
               </span>
               <Link
                 href="/products"

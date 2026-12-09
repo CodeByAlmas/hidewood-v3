@@ -152,6 +152,7 @@ export default function AdminInventoryPage() {
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(40);
 
   const load = useCallback(async () => {
     try {
@@ -166,6 +167,7 @@ export default function AdminInventoryPage() {
   }, [load]);
 
   const shown = (products || []).filter((p) => (!q.trim() || `${p.name} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase())) && (!lowOnly || (p.total !== null && p.total <= 3)));
+  const visibleShown = shown.slice(0, visibleCount);
 
   return (
     <AdminShell title="Inventory">
@@ -173,10 +175,10 @@ export default function AdminInventoryPage() {
       <div className={`${cardCls} grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 items-center`}>
         <div className="relative sm:col-span-2">
           <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products" aria-label="Search products" className={`${inputCls} pl-9`} />
+          <input value={q} onChange={(e) => { setQ(e.target.value); setVisibleCount(40); }} placeholder="Search products" aria-label="Search products" className={`${inputCls} pl-9`} />
         </div>
         <label className="flex items-center gap-2 text-xs font-mono cursor-pointer">
-          <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} /> Low or sold out only (3 or fewer)
+          <input type="checkbox" checked={lowOnly} onChange={(e) => { setLowOnly(e.target.checked); setVisibleCount(40); }} /> Low or sold out only (3 or fewer)
         </label>
       </div>
       {error && <ErrorBox message={error} onRetry={load} />}
@@ -185,11 +187,20 @@ export default function AdminInventoryPage() {
       ) : shown.length === 0 ? (
         <div className={`${cardCls} text-center text-xs font-mono text-neutral-400 py-10`}>No products to show.</div>
       ) : (
-        <ul className="space-y-4">
-          {shown.map((p) => (
-            <ProductStock key={p.id} p={p} onSaved={load} toast={toast.show} />
-          ))}
-        </ul>
+        <>
+          <ul className="space-y-4">
+            {visibleShown.map((p) => (
+              <ProductStock key={p.id} p={p} onSaved={load} toast={toast.show} />
+            ))}
+          </ul>
+          {visibleShown.length < shown.length && (
+            <div className="pt-6 flex justify-center">
+              <button type="button" onClick={() => setVisibleCount((n) => n + 40)} className={btnGhost}>
+                Load More ({shown.length - visibleShown.length} remaining)
+              </button>
+            </div>
+          )}
+        </>
       )}
     </AdminShell>
   );

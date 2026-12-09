@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import gsap from 'gsap';
 import {
@@ -12,11 +13,11 @@ import {
   ArrowUpRight,
   ShieldCheck,
   PackageOpen,
-  Sparkles,
 } from 'lucide-react';
 import { useFavoriteStore, FavoriteItem } from '@/store/useFavoriteStore';
-import { useCartStore } from '@/store/useCartStore';
+import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useRegion } from '@/context/RegionContext';
+import { useAuth } from '@/context/AuthContext';
 
 function FavoriteCard3D({
   item,
@@ -116,22 +117,13 @@ function FavoriteCard3D({
 }
 
 export default function FavoritesPage() {
+  const router = useRouter();
   const { freeShipText } = useRegion();
+  const { user } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const mounted = useCartHydrated();
 
   const { items, removeFavorite } = useFavoriteStore();
-  const addItemToCart = useCartStore((state) => state.addItem);
-  const openCart = useCartStore((state) => state.openCart);
-
-  useEffect(() => {
-    setMounted(true);
-    if (typeof window !== 'undefined') {
-      const activeSession = localStorage.getItem('hidewood_session_email');
-      setUserEmail(activeSession);
-    }
-  }, []);
 
   // GSAP Entry Animation
   useEffect(() => {
@@ -153,7 +145,7 @@ export default function FavoritesPage() {
 
   const handleAddToCart = (item: FavoriteItem) => {
     // A size must be chosen, so open the product page instead of guessing one
-    window.location.href = `/products/${encodeURIComponent(item.id)}`;
+    router.push(`/products/${encodeURIComponent(item.id)}`);
   };
 
   const favoriteSchema = {
@@ -161,7 +153,7 @@ export default function FavoritesPage() {
     '@type': 'CollectionPage',
     name: 'Customer Saved Pieces & Wishlist | HIDEWOOD',
     description: 'Saved genuine full-grain leather belts, wallets, and bags handcrafted in Kanpur.',
-    url: 'https://hidewood.example.com/favorites',
+    url: typeof window !== 'undefined' ? `${window.location.origin}/favorites` : undefined,
   };
 
   if (!mounted) return null;
@@ -200,7 +192,7 @@ export default function FavoritesPage() {
               <div className="flex items-center gap-2 mb-2 font-mono text-[10px] sm:text-xs uppercase text-neutral-500 font-bold">
                 <Heart className="w-3.5 h-3.5 fill-red-600 text-red-600" />
                 <span>
-                  {userEmail ? `Private Wishlist for ${userEmail}` : 'Your Personal Wishlist'}
+                  {user?.email ? `Private Wishlist for ${user.email}` : 'Your Personal Wishlist'}
                 </span>
               </div>
               <h1 className="text-3xl sm:text-6xl font-black uppercase tracking-tight text-black leading-none font-sans">

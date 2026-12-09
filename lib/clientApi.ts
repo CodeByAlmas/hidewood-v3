@@ -5,8 +5,8 @@
 
 export class ApiError extends Error {
   status: number;
-  data: Record<string, any>;
-  constructor(message: string, status: number, data: Record<string, any> = {}) {
+  data: Record<string, unknown>;
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -28,7 +28,7 @@ interface ApiInit {
 }
 
 /** fetch + JSON + one error type. Never returns an error body as if it were data. */
-export async function api<T = any>(url: string, init: ApiInit = {}): Promise<T> {
+export async function api<T = unknown>(url: string, init: ApiInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
@@ -39,8 +39,8 @@ export async function api<T = any>(url: string, init: ApiInit = {}): Promise<T> 
       credentials: 'same-origin',
       signal: init.signal,
     });
-  } catch (e: any) {
-    if (e?.name === 'AbortError') throw e;
+  } catch (e: unknown) {
+    if ((e as { name?: string })?.name === 'AbortError') throw e;
     throw new ApiError('Network problem. Please check your connection and try again.', 0);
   }
   const data = await res.json().catch(() => ({}));

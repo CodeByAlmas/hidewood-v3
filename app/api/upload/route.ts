@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
-import { verifyAdminToken } from '@/lib/adminAuth';
+import { adminGate } from '@/lib/adminApi';
 
 cloudinary.config({
   cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
@@ -12,9 +12,8 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
-    if (!verifyAdminToken(req)) {
-      return NextResponse.json({ error: 'Unauthorized Atelier Admin Access' }, { status: 401 });
-    }
+    const g = await adminGate(req);
+    if (g) return g;
 
     const { image } = await req.json();
 
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ url: uploadResponse.secure_url }, { status: 200 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Cloudinary upload error:', error);
     return NextResponse.json(
       { error: 'Image upload failed' },

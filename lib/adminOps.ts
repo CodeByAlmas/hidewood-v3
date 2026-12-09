@@ -35,9 +35,9 @@ export async function acceptReviewedPayment(orderId: string, why: string): Promi
 }
 
 /** Cash-on-delivery refunds are paid by bank / UPI transfer outside the system. This records that it has been done. */
-export async function markManualRefundPaid(refundId: string, reference?: string): Promise<R> {
+export async function markManualRefundPaid(refundId: string, reference?: string, expectedOrderId?: string): Promise<R> {
   const r = await prisma.refund.findUnique({ where: { id: refundId } });
-  if (!r) return { ok: false, error: 'Refund not found.' };
+  if (!r || (expectedOrderId && r.orderId !== expectedOrderId)) return { ok: false, error: 'Refund not found.' };
   if (r.gateway !== 'MANUAL' || r.status !== 'MANUAL_DUE') return { ok: false, error: 'Only a manual refund that is still due can be marked as paid.' };
   const done = await finalizeRefund(refundId);
   if (!done) return { ok: false, error: 'This refund was already completed.' };

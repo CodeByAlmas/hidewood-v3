@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest } from 'next/server';
+import { readCookie } from './security';
 
 export const ADMIN_COOKIE = 'hw_admin';
 const SESSION_HOURS = 8;
@@ -39,22 +40,9 @@ export function createAdminSession(): { value: string; maxAge: number } | null {
   return { value: `${payload}.${sign(payload, secret)}`, maxAge: SESSION_HOURS * 3600 };
 }
 
-function readCookie(header: string | null, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
-  }
-  return null;
-}
-
-
-export function verifyAdminToken(req: NextRequest | Request): boolean {
+export function verifyAdminCookieValue(token: string | null | undefined): boolean {
   const secret = sessionSecret();
-  if (!secret) return false;
-
-  const token = readCookie(req.headers.get('cookie'), ADMIN_COOKIE);
-  if (!token) return false;
+  if (!secret || !token) return false;
 
   const lastDot = token.lastIndexOf('.');
   if (lastDot < 0) return false;
@@ -66,5 +54,10 @@ export function verifyAdminToken(req: NextRequest | Request): boolean {
 
   const exp = Number(payload.split('.')[0]);
   return Number.isFinite(exp) && exp > Date.now();
+}
+
+export function verifyAdminToken(req: NextRequest | Request): boolean {
+  const token = readCookie(req.headers.get('cookie'), ADMIN_COOKIE);
+  return verifyAdminCookieValue(token);
 }
 

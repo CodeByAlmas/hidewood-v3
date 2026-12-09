@@ -18,6 +18,7 @@ import { useCartStore } from '@/store/useCartStore';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useAuth } from '@/context/AuthContext';
+import { useRegion } from '@/context/RegionContext';
 import { firstName } from '@/lib/clientFormat';
 import { getStoredCategories, DEFAULT_CATEGORY_SUB_MAP } from '@/lib/categories';
 
@@ -152,6 +153,7 @@ export default function Navbar({
 }: NavbarProps) {
   const router = useRouter();
   const { user: authUser } = useAuth();
+  const { info: regionInfo } = useRegion();
   const isHydrated = useCartHydrated();
 
   const openCart = useCartStore((state) => state.openCart);
@@ -271,7 +273,7 @@ export default function Navbar({
     <>
       <header
         role="banner"
-        className={`fixed top-0 inset-x-0 z-40 transition-all duration-300 ${
+        className={`fixed top-0 inset-x-0 z-[45] transition-all duration-300 ${
           isScrolled
             ? 'bg-[#F8F8F6]/95 backdrop-blur-2xl border-b border-black/10 py-2.5 shadow-sm'
             : 'bg-[#F8F8F6]/95 backdrop-blur-xl border-b border-black/5 py-3.5'
@@ -308,7 +310,7 @@ export default function Navbar({
           <nav
             role="navigation"
             aria-label="Main Navigation"
-            className="hidden md:flex items-center gap-6 lg:gap-8 text-[13px] font-sans"
+            className="hidden lg:flex items-center gap-6 lg:gap-8 text-[13px] font-sans"
           >
             <Link
               href="/products"
@@ -541,7 +543,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="flex md:hidden flex-col justify-center items-center w-9 h-9 rounded-full border border-black/15 bg-white/90 backdrop-blur-xl shadow-xs gap-1.5 z-50 cursor-pointer active:scale-90 transition-all"
+              className="flex lg:hidden flex-col justify-center items-center w-9 h-9 rounded-full border border-black/15 bg-white/90 backdrop-blur-xl shadow-xs gap-1.5 z-50 cursor-pointer active:scale-90 transition-all"
               aria-label="Toggle Navigation Menu"
               aria-expanded={isMobileMenuOpen}
             >
@@ -573,7 +575,7 @@ export default function Navbar({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -16 }}
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-0 z-30 bg-[#0C0C0C] text-white flex flex-col justify-between px-5 pt-24 pb-8 md:hidden select-none overflow-y-auto"
+            className="fixed inset-0 z-[42] bg-[#0C0C0C] text-white flex flex-col justify-between px-5 pt-24 pb-8 lg:hidden select-none overflow-y-auto"
             role="dialog"
             aria-modal="true"
             aria-label="Mobile Navigation"
@@ -647,7 +649,7 @@ export default function Navbar({
 
               <div className="flex flex-col gap-2.5 my-3">
                 <span className="text-[9px] font-mono uppercase tracking-widest text-neutral-500">
-                  // BROWSE BY CATEGORY
+                  {'// BROWSE BY CATEGORY'}
                 </span>
 
                 {categoriesList.map((catName, idx) => {
@@ -721,7 +723,7 @@ export default function Navbar({
             <div className="border border-white/10 p-3 bg-white/[0.03] flex flex-col gap-1 text-xs text-neutral-300 mt-4">
               <div className="flex justify-between items-center font-mono text-[10px]">
                 <span className="text-neutral-400">CUSTOMER CARE</span>
-                <span className="text-white">care@hidewood.in</span>
+                <span className="text-white">{regionInfo?.contact?.email || 'support@hidewood.in'}</span>
               </div>
               <p className="text-[9px] font-mono text-neutral-500 pt-1 border-t border-white/5 uppercase">
                 Kanpur Workshop &bull; 100% Real Leather

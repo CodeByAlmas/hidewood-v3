@@ -29,7 +29,7 @@ const PHASE_02_PIECES: DropItemPreview[] = [
     name: 'Biker Leather Rider Jacket',
     category: 'Leather Jackets',
     allocation: '24 Pieces Handcrafted',
-    spec: '1.4mm Heavy Full-Grain Leather â€¢ Solid Cast Brass Zippers',
+    spec: '1.4mm Heavy Full-Grain Leather • Solid Cast Brass Zippers',
     image: 'https://images.unsplash.com/photo-1551028719-00167b16eac5?q=80&w=1200&auto=format&fit=crop',
   },
   {
@@ -37,7 +37,7 @@ const PHASE_02_PIECES: DropItemPreview[] = [
     name: 'Formal Leather Derby Shoes',
     category: 'Leather Footwear',
     allocation: '36 Pairs Handcrafted',
-    spec: 'Double Leather Soles â€¢ Pure Calfskin â€¢ Goodyear Welt Construction',
+    spec: 'Double Leather Soles • Pure Calfskin • Goodyear Welt Construction',
     image: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?q=80&w=1000&auto=format&fit=crop',
   },
   {
@@ -45,7 +45,7 @@ const PHASE_02_PIECES: DropItemPreview[] = [
     name: 'Winter Leather Flight Jacket',
     category: 'Winter Outerwear',
     allocation: '12 Pieces Handcrafted',
-    spec: 'Thick Real Leather â€¢ Warm Collar â€¢ Solid Brass Hardware',
+    spec: 'Thick Real Leather • Warm Collar • Solid Brass Hardware',
     image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?q=80&w=1200&auto=format&fit=crop',
   },
 ];

@@ -59,7 +59,7 @@ export default function ProvenancePage() {
     name: 'About HIDEWOOD | Handcrafted Real Leather Goods',
     description:
       'The story behind HIDEWOOD: 100% full-grain leather sourced directly from our own partner tanneries and handcrafted at our workshop benches in Kanpur, India.',
-    url: 'https://hidewood.example.com/provenance',
+    url: typeof window !== 'undefined' ? `${window.location.origin}/provenance` : undefined,
     mainEntity: {
       '@type': 'Organization',
       name: 'HIDEWOOD Leather',

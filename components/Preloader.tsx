@@ -243,7 +243,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
                   />
                   <div className="absolute top-1.5 right-1.5 w-2.5 h-2.5 sm:w-3 sm:h-3 bg-white rounded-xs shadow-xs" />
                   <div className="absolute bottom-1.5 left-1.5 text-[7px] sm:text-[8px] font-mono text-white bg-black/90 px-1.5 py-0.5 uppercase tracking-wider">
-                    0{idx + 1} // {card.label}
+                    {`0${idx + 1} // ${card.label}`}
                   </div>
                 </div>
 

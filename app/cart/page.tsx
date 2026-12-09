@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowRight, Loader2, LogIn, Minus, Plus, ShieldCheck, ShoppingBag, Tag, Trash2, Truck, X } from 'lucide-react';
@@ -94,7 +94,7 @@ export default function CartCheckoutPage() {
   const isIndia = !info || info.region === 'IN';
 
   const { items, updateQuantity, removeItem } = useCartStore();
-  const activeItems = hydrated ? items : [];
+  const activeItems = useMemo(() => (hydrated ? items : []), [hydrated, items]);
 
   const [paymentMethod, setPaymentMethod] = useState<'ONLINE' | 'COD'>('ONLINE');
   const [addr, setAddr] = useState<AddressValue | null>(null);
@@ -547,7 +547,7 @@ export default function CartCheckoutPage() {
                   )}
 
                   <section>
-                    <div className="pb-3 mb-4 border-b border-black/10 font-mono text-xs uppercase font-bold">{isIndia ? '04' : '03'} // Order summary</div>
+                    <div className="pb-3 mb-4 border-b border-black/10 font-mono text-xs uppercase font-bold">{`${isIndia ? '04' : '03'} // Order summary`}</div>
 
                     <div className="mb-4">
                       {quote?.coupon ? (

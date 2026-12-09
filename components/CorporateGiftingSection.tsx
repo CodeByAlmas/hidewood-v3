@@ -4,7 +4,7 @@ import { imgFallback } from '@/lib/imgFallback';
 import React from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { ArrowUpRight, ShieldCheck, Sparkles, Building2, Layers, Check } from 'lucide-react';
+import { ArrowUpRight, Building2, Check } from 'lucide-react';
 
 export default function CorporateGiftingSection() {
   return (
@@ -71,7 +71,7 @@ export default function CorporateGiftingSection() {
 
             <div className="absolute bottom-3 sm:bottom-4 left-3 sm:left-4 right-3 sm:right-4 z-10 text-white font-mono">
               <span className="text-[9px] uppercase tracking-widest text-amber-400 font-bold block mb-1">
-                // POPULAR GIFT BOX SET
+                {'// POPULAR GIFT BOX SET'}
               </span>
               <p className="text-xs sm:text-sm font-sans font-bold uppercase tracking-tight text-white leading-snug">
                 Real Leather Belt + Slim Card Wallet packed in a solid gift box.

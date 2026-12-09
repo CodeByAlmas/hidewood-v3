@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Search } from 'lucide-react';
 import AdminShell, { ErrorBox, Pill, Spinner, adminApi, btnDanger, btnGhost, btnPrimary, cardCls, errText, inputCls, useToast } from '@/components/admin/AdminShell';
+import { useAdminHref } from '@/components/admin/AdminBaseContext';
 import { fmtDate, money, prettyPhone } from '@/lib/clientFormat';
 
 interface Cust {
@@ -25,6 +26,7 @@ interface Detail extends Omit<Cust, 'orders'> {
 }
 
 function CustomersInner() {
+  const adminHref = useAdminHref();
   const sp = useSearchParams();
   const toast = useToast();
   const [q, setQ] = useState(sp.get('q') || '');
@@ -162,7 +164,7 @@ function CustomersInner() {
                         <ul className="text-xs font-mono divide-y divide-white/10">
                           {detail.orders.map((o) => (
                             <li key={o.id} className="py-2 flex items-center justify-between gap-3">
-                              <Link href={`/admin/orders/${o.id}`} className="underline">
+                              <Link href={adminHref(`/orders/${o.id}`)} className="underline">
                                 {o.label}
                               </Link>
                               <span className="text-neutral-400">{fmtDate(o.createdAt)}</span>

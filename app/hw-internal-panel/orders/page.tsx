@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Search } from 'lucide-react';
 import AdminShell, { ErrorBox, Pill, Spinner, adminApi, btnGhost, cardCls, errText, inputCls } from '@/components/admin/AdminShell';
+import { useAdminHref } from '@/components/admin/AdminBaseContext';
 import { fmtDate, money } from '@/lib/clientFormat';
 
 interface Row {
@@ -37,6 +38,7 @@ interface Resp {
 const STATUSES = ['PENDING', 'PAID', 'COD_PLACED', 'CRAFTING', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED', 'REFUNDED', 'PAYMENT_REVIEW', 'RTO'];
 
 export default function AdminOrdersPage() {
+  const adminHref = useAdminHref();
   const [q, setQ] = useState('');
   const [qDebounced, setQDebounced] = useState('');
   const [status, setStatus] = useState('');
@@ -144,7 +146,7 @@ export default function AdminOrdersPage() {
                   {data.orders.map((o) => (
                     <tr key={o.id} className="border-b border-white/5 hover:bg-white/5">
                       <td className="py-2.5 pr-3">
-                        <Link href={`/admin/orders/${o.id}`} className="font-bold underline underline-offset-2">
+                        <Link href={adminHref(`/orders/${o.id}`)} className="font-bold underline underline-offset-2">
                           {o.label}
                         </Link>
                         <span className="block text-[10px] text-neutral-500">{fmtDate(o.createdAt, true)}</span>
@@ -176,7 +178,7 @@ export default function AdminOrdersPage() {
             <ul className="md:hidden space-y-3">
               {data.orders.map((o) => (
                 <li key={o.id}>
-                  <Link href={`/admin/orders/${o.id}`} className={`${cardCls} block`}>
+                  <Link href={adminHref(`/orders/${o.id}`)} className={`${cardCls} block`}>
                     <div className="flex items-start justify-between gap-3">
                       <span className="font-mono text-sm font-bold">{o.label}</span>
                       <Pill value={o.status} />

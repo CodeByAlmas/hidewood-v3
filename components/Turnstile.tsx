@@ -52,7 +52,9 @@ export default function Turnstile({
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | null>(null);
   const cb = useRef(onToken);
-  cb.current = onToken;
+  useEffect(() => {
+    cb.current = onToken;
+  }, [onToken]);
 
   useEffect(() => {
     if (!siteKey || !box.current) return;

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import gsap from 'gsap';
+import { useAdminHref } from '@/components/admin/AdminBaseContext';
 import {
   Shield,
   Lock,
@@ -10,15 +11,12 @@ import {
   TrendingUp,
   Users,
   LogOut,
-  Search,
   CheckCircle,
-  Clock,
   AlertTriangle,
   ExternalLink,
   Layers,
   ChevronRight,
   Key,
-  MessageSquare,
   Trash2,
   X,
   Globe,
@@ -32,7 +30,6 @@ import {
   Loader2,
   Sparkles,
   Gift,
-  Tag,
   Download,
   Send,
   MessageCircle,
@@ -72,9 +69,14 @@ export interface LeatherComboItem {
   subTitle: string;
   originalPrice: number;
   comboPrice: number;
+  priceUsd?: number | null;
   image: string;
+  fallbackImage?: string | null;
   tag: string;
   includedItems: string[];
+  href?: string;
+  active: boolean;
+  sortOrder: number;
 }
 
 interface ModeratedReview {
@@ -127,65 +129,15 @@ const DEFAULT_CATEGORY_SUB_MAP: Record<string, string[]> = {
   'Welted Footwear': ['Service Derby Shoes', 'Oxford Dress Shoes', 'Raw Harness Slides', 'Boots'],
 };
 
-const DEFAULT_COMBOS: LeatherComboItem[] = [
-  {
-    id: 'combo-01',
-    title: 'The Gentleman Executive Set',
-    subTitle: 'The Bridle Edition Belt + Bespoke Folio Wallet',
-    originalPrice: 9998,
-    comboPrice: 7999,
-    image: '/belt-macro.png',
-    tag: 'Bestseller Bundle',
-    includedItems: ['The Bridle Edition Belt', 'Bespoke Folio Wallet', 'Solid Brass Keyring'],
-  },
-  {
-    id: 'combo-02',
-    title: 'Heritage Travel Cargo Set',
-    subTitle: 'Monolithic Field Duffle + Travel Organizer Case',
-    originalPrice: 28498,
-    comboPrice: 22999,
-    image: '/belt-macro.png',
-    tag: 'Exclusive Voyage Edition',
-    includedItems: ['Field Duffle 45L', 'MagSafe Leather Case', 'Luggage Tag'],
-  },
-];
-
-const INITIAL_REVIEWS: ModeratedReview[] = [
-  {
-    id: 'rev-101',
-    productSlug: 'the-bridle-edition',
-    productName: 'The Bridle Edition Belt',
-    author: 'Rohit Verma',
-    rating: 5,
-    date: '2 Days Ago',
-    title: 'Pure 4mm hide, lifetime build',
-    comment: 'The thickest pure leather belt I have ever bought in India. Solid brass weight is phenomenal.',
-    verified: true,
-    showOnTiltedHome: true,
-    approved: true,
-  },
-  {
-    id: 'rev-102',
-    productSlug: 'the-onyx-dress',
-    productName: 'The Onyx Dress Belt',
-    author: 'Ananya Singhania',
-    rating: 5,
-    date: '3 Days Ago',
-    title: 'Perfect tailored finish',
-    comment: 'Tailored perfectly for my husband suit trousers. Real hand painted edge shine.',
-    verified: true,
-    showOnTiltedHome: true,
-    approved: true,
-  },
-];
-
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_TIME_MS = 15 * 60 * 1000;
 
 export default function MasterAdminPage() {
+  const adminHref = useAdminHref();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [passkeyInput, setPasskeyInput] = useState('');
   const [authError, setAuthError] = useState(false);
+  const [authErrorMsg, setAuthErrorMsg] = useState('');
   const [isVerifyingAuth, setIsVerifyingAuth] = useState(true);
 
   // Rate Limiting
@@ -198,10 +150,11 @@ export default function MasterAdminPage() {
 
   // Master Data
   const [products, setProducts] = useState<EditableProduct[]>([]);
+  const [visibleProductCount, setVisibleProductCount] = useState(40);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [categorySubMap, setCategorySubMap] = useState<Record<string, string[]>>(DEFAULT_CATEGORY_SUB_MAP);
-  const [combos, setCombos] = useState<LeatherComboItem[]>(DEFAULT_COMBOS);
-  const [reviews, setReviews] = useState<ModeratedReview[]>(INITIAL_REVIEWS);
+  const [combos, setCombos] = useState<LeatherComboItem[]>([]);
+  const [reviews, setReviews] = useState<ModeratedReview[]>([]);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
   const [orderTotals, setOrderTotals] = useState({ total: 0, attention: 0 });
@@ -260,13 +213,19 @@ export default function MasterAdminPage() {
 
   // Combo Modal State
   const [isComboModalOpen, setIsComboModalOpen] = useState(false);
+  const [editingComboId, setEditingComboId] = useState<string | null>(null);
   const [comboTitle, setComboTitle] = useState('');
   const [comboSubtitle, setComboSubtitle] = useState('');
   const [comboOriginalPrice, setComboOriginalPrice] = useState(9999);
   const [comboPrice, setComboPrice] = useState(7999);
+  const [comboPriceUsd, setComboPriceUsd] = useState<string>('');
   const [comboTag, setComboTag] = useState('Handcrafted Bundle');
   const [comboImage, setComboImage] = useState('');
   const [comboIncludedText, setComboIncludedText] = useState('Belt, Wallet, Brass Keyring');
+  const [comboActive, setComboActive] = useState(true);
+  const [comboSortOrder, setComboSortOrder] = useState(0);
+  const [comboError, setComboError] = useState('');
+  const [isSavingCombo, setIsSavingCombo] = useState(false);
 
   // Category Manager State
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -317,6 +276,18 @@ export default function MasterAdminPage() {
     }
   };
 
+  const fetchLiveCombos = async () => {
+    try {
+      const res = await fetch('/api/combos?all=1', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data?.combos)) {
+        setCombos(data.combos);
+      }
+    } catch (err) {
+      console.error('Failed to load combos from database:', err);
+    }
+  };
+
   const fetchLiveOrders = async () => {
     setIsLoadingOrders(true);
     try {
@@ -357,6 +328,7 @@ export default function MasterAdminPage() {
           fetchLiveCatalog();
           fetchLiveOrders();
           fetchLiveCategories();
+          fetchLiveCombos();
         }
       } catch (e) {
         console.error('Session verify failed:', e);
@@ -376,13 +348,6 @@ export default function MasterAdminPage() {
         localStorage.removeItem('hidewood_admin_lockout_until');
         localStorage.removeItem('hidewood_admin_failed_attempts');
       }
-    }
-
-    const cachedCombos = localStorage.getItem('hidewood_combos');
-    if (cachedCombos) {
-      try {
-        setCombos(JSON.parse(cachedCombos));
-      } catch (e) {}
     }
   }, []);
 
@@ -454,11 +419,13 @@ export default function MasterAdminPage() {
       if (res.ok && data.ok) {
         setIsAuthenticated(true);
         setAuthError(false);
+        setAuthErrorMsg('');
         setFailedAttempts(0);
         localStorage.removeItem('hidewood_admin_failed_attempts');
         fetchLiveCatalog();
         fetchLiveOrders();
         fetchLiveCategories();
+        fetchLiveCombos();
       } else {
         const newAttempts = failedAttempts + 1;
         setFailedAttempts(newAttempts);
@@ -471,6 +438,7 @@ export default function MasterAdminPage() {
         }
 
         setAuthError(true);
+        setAuthErrorMsg(typeof data?.error === 'string' && data.error ? data.error : 'Invalid passkey.');
         if (loginCardRef.current) {
           gsap.timeline()
             .to(loginCardRef.current, { x: -10, duration: 0.07 })
@@ -737,7 +705,7 @@ export default function MasterAdminPage() {
       subCategory: finalSubCategory,
       mrp: Number(formMrp),
       price: Number(formPrice),
-      priceUsd: formPriceUsd === '' ? undefined : Number(formPriceUsd),
+      priceUsd: formPriceUsd === '' ? null : Number(formPriceUsd),
       hsnCode: formHsn.trim() || undefined,
       gstRate: Number(formGst),
       weightGrams: Number(formWeight),
@@ -894,39 +862,112 @@ export default function MasterAdminPage() {
     }
   };
 
-  const handleSaveCombo = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!comboTitle || !comboImage) {
-      alert('Title and combo image are required.');
-      return;
-    }
-    const newCombo: LeatherComboItem = {
-      id: `combo-${Date.now()}`,
-      title: comboTitle,
-      subTitle: comboSubtitle,
-      originalPrice: Number(comboOriginalPrice),
-      comboPrice: Number(comboPrice),
-      image: comboImage,
-      tag: comboTag,
-      includedItems: comboIncludedText.split(',').map((s) => s.trim()).filter(Boolean),
-    };
-
-    const updated = [newCombo, ...combos];
-    setCombos(updated);
-    localStorage.setItem('hidewood_combos', JSON.stringify(updated));
-    setIsComboModalOpen(false);
+  const openCreateComboModal = () => {
+    setEditingComboId(null);
     setComboTitle('');
     setComboSubtitle('');
+    setComboOriginalPrice(9999);
+    setComboPrice(7999);
+    setComboPriceUsd('');
+    setComboTag('Handcrafted Bundle');
     setComboImage('');
-    triggerSaveToast('Leather Combo Saved');
+    setComboIncludedText('Belt, Wallet, Brass Keyring');
+    setComboActive(true);
+    setComboSortOrder(0);
+    setComboError('');
+    setIsComboModalOpen(true);
   };
 
-  const handleDeleteCombo = (id: string) => {
-    if (confirm('Delete this combo offer?')) {
-      const updated = combos.filter((c) => c.id !== id);
-      setCombos(updated);
-      localStorage.setItem('hidewood_combos', JSON.stringify(updated));
-      triggerSaveToast('Combo Removed');
+  const openEditComboModal = (combo: LeatherComboItem) => {
+    setEditingComboId(combo.id);
+    setComboTitle(combo.title);
+    setComboSubtitle(combo.subTitle || '');
+    setComboOriginalPrice(combo.originalPrice);
+    setComboPrice(combo.comboPrice);
+    setComboPriceUsd(combo.priceUsd !== undefined && combo.priceUsd !== null ? String(combo.priceUsd) : '');
+    setComboTag(combo.tag || 'Curated Set');
+    setComboImage(combo.image);
+    setComboIncludedText(combo.includedItems.join(', '));
+    setComboActive(Boolean(combo.active));
+    setComboSortOrder(combo.sortOrder ?? 0);
+    setComboError('');
+    setIsComboModalOpen(true);
+  };
+
+  const handleSaveCombo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setComboError('');
+    if (!comboTitle.trim() || !comboImage.trim()) {
+      setComboError('Title and combo image are required.');
+      return;
+    }
+    const payload = {
+      title: comboTitle.trim(),
+      subTitle: comboSubtitle.trim(),
+      originalPrice: Number(comboOriginalPrice),
+      comboPrice: Number(comboPrice),
+      priceUsd: comboPriceUsd.trim() === '' ? null : Number(comboPriceUsd),
+      image: comboImage.trim(),
+      tag: comboTag.trim() || 'Curated Set',
+      includedItems: comboIncludedText.split(',').map((s) => s.trim()).filter(Boolean),
+      active: comboActive,
+      sortOrder: Number(comboSortOrder) || 0,
+    };
+
+    setIsSavingCombo(true);
+    try {
+      const endpoint = editingComboId ? `/api/combos/${editingComboId}` : '/api/combos';
+      const method = editingComboId ? 'PUT' : 'POST';
+      const res = await fetch(endpoint, {
+        method,
+        headers: getAdminHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setComboError(data?.error || 'Failed to save combo');
+        return;
+      }
+      await fetchLiveCombos();
+      setIsComboModalOpen(false);
+      setEditingComboId(null);
+      triggerSaveToast(editingComboId ? 'Combo Updated in Database' : 'Combo Created in Database');
+    } catch {
+      setComboError('Network error saving combo');
+    } finally {
+      setIsSavingCombo(false);
+    }
+  };
+
+  const handleToggleComboActive = async (combo: LeatherComboItem) => {
+    try {
+      const res = await fetch(`/api/combos/${combo.id}`, {
+        method: 'PUT',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ active: !combo.active }),
+      });
+      if (res.ok) {
+        await fetchLiveCombos();
+        triggerSaveToast(!combo.active ? 'Combo Published' : 'Combo Hidden');
+      }
+    } catch (err) {
+      console.error('Toggle combo error:', err);
+    }
+  };
+
+  const handleDeleteCombo = async (id: string) => {
+    if (!confirm('Delete this combo offer from the database?')) return;
+    try {
+      const res = await fetch(`/api/combos/${id}`, {
+        method: 'DELETE',
+        headers: getAdminHeaders(),
+      });
+      if (res.ok) {
+        await fetchLiveCombos();
+        triggerSaveToast('Combo Deleted from Database');
+      }
+    } catch (err) {
+      console.error('Delete combo error:', err);
     }
   };
 
@@ -1084,19 +1125,21 @@ export default function MasterAdminPage() {
               </div>
 
               {authError && (
-                <div className="text-[11px] font-mono text-red-500 mt-2 flex items-center justify-between">
+                <div role="alert" className="text-[11px] font-mono text-red-500 mt-2 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    Invalid Passkey.
+                    {lockoutUntil && lockoutRemaining > 0
+                      ? `Locked out. Retry in ${lockoutRemaining}s.`
+                      : authErrorMsg || 'Invalid passkey.'}
                   </span>
-                  <span>{MAX_FAILED_ATTEMPTS - failedAttempts} attempts left</span>
                 </div>
               )}
             </div>
 
             <button
               type="submit"
-              className="w-full py-3.5 bg-red-600 hover:bg-red-700 text-white font-mono text-xs uppercase font-bold tracking-widest transition-all cursor-pointer shadow-lg active:scale-98 flex items-center justify-center gap-2"
+              disabled={Boolean(lockoutUntil && lockoutRemaining > 0)}
+              className="w-full py-3.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-mono text-xs uppercase font-bold tracking-widest transition-all cursor-pointer shadow-lg active:scale-98 flex items-center justify-center gap-2"
             >
               <span>Unlock Admin Panel</span>
               <ChevronRight className="w-4 h-4" />
@@ -1156,17 +1199,17 @@ export default function MasterAdminPage() {
       <main className="max-w-[1700px] mx-auto px-4 sm:px-8 pt-6 sm:pt-8">
         <nav className="flex flex-wrap gap-2 mb-6" aria-label="Admin sections">
           {[
-            ['/admin/orders', 'Orders'],
-            ['/admin/returns', 'Returns'],
-            ['/admin/coupons', 'Coupons'],
-            ['/admin/inventory', 'Inventory'],
-            ['/admin/customers', 'Customers'],
-            ['/admin/inbox', 'Inbox'],
-            ['/admin/system', 'System health'],
-          ].map(([href, label]) => (
-            <a key={href} href={href} className="px-3 py-2 text-[11px] font-mono uppercase font-bold border border-white/20 text-neutral-200 hover:border-white/60">
+            ['/orders', 'Orders'],
+            ['/returns', 'Returns'],
+            ['/coupons', 'Coupons'],
+            ['/inventory', 'Inventory'],
+            ['/customers', 'Customers'],
+            ['/inbox', 'Inbox'],
+            ['/system', 'System health'],
+          ].map(([subpath, label]) => (
+            <Link key={subpath} href={adminHref(subpath)} className="px-3 py-2 text-[11px] font-mono uppercase font-bold border border-white/20 text-neutral-200 hover:border-white/60">
               {label}
-            </a>
+            </Link>
           ))}
         </nav>
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 mb-8">
@@ -1218,8 +1261,8 @@ export default function MasterAdminPage() {
           ))}
         </section>
 
-        <section className="flex items-center justify-between border-b border-white/10 pb-3 mb-6 font-mono text-xs uppercase overflow-x-auto [scrollbar-width:none]">
-          <div className="flex items-center gap-2">
+        <section className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 mb-6 font-mono text-xs uppercase">
+          <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'inventory', label: 'Products & Inventory' },
               { id: 'combos', label: 'Combos & Gift Sets' },
@@ -1285,7 +1328,7 @@ export default function MasterAdminPage() {
                 </p>
               </div>
               <div className="text-neutral-400 text-[10px]">
-                Showing {products.length} live database articles
+                Showing {Math.min(visibleProductCount, products.length)} of {products.length} live database articles
               </div>
             </div>
 
@@ -1324,7 +1367,7 @@ export default function MasterAdminPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {products.map((prod) => (
+                    {products.slice(0, visibleProductCount).map((prod) => (
                       <tr key={prod.id} className="hover:bg-white/[0.02] transition-colors">
                         <td className="py-3.5 flex items-center gap-2.5">
                           <div className="relative w-10 h-12 bg-neutral-900 border border-white/10 shrink-0 overflow-hidden" title="Primary Cover">
@@ -1436,6 +1479,17 @@ export default function MasterAdminPage() {
                     ))}
                   </tbody>
                 </table>
+                {visibleProductCount < products.length && (
+                  <div className="pt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleProductCount((c) => c + 40)}
+                      className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-mono uppercase text-neutral-300 cursor-pointer transition-colors"
+                    >
+                      Show 40 More ({products.length - visibleProductCount} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -1455,27 +1509,38 @@ export default function MasterAdminPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setIsComboModalOpen(true)}
+                onClick={openCreateComboModal}
                 className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs uppercase cursor-pointer shrink-0"
               >
                 + Add Combo Set
               </button>
             </div>
 
+            {combos.length === 0 ? (
+              <div className="p-8 bg-[#181818] border border-white/10 text-center font-mono text-xs text-neutral-400">
+                No combo sets saved in database yet. Click &ldquo;+ Add Combo Set&rdquo; to publish a curated set to the storefront.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {combos.map((combo) => (
-                <div key={combo.id} className="p-4 bg-[#181818] border border-white/10 flex flex-col sm:flex-row gap-4 items-start font-mono text-xs">
+                <div key={combo.id} className={`p-4 bg-[#181818] border ${combo.active ? 'border-white/10' : 'border-amber-500/30 opacity-75'} flex flex-col sm:flex-row gap-4 items-start font-mono text-xs`}>
                   <img src={combo.image} alt={combo.title} className="w-24 h-28 object-cover border border-white/10 shrink-0" />
                   <div className="flex-1 min-w-0">
-                    <span className="text-[9px] bg-purple-950/80 border border-purple-500/40 text-purple-300 px-1.5 py-0.5 uppercase font-bold">
-                      {combo.tag}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[9px] bg-purple-950/80 border border-purple-500/40 text-purple-300 px-1.5 py-0.5 uppercase font-bold">
+                        {combo.tag}
+                      </span>
+                      <span className={`text-[9px] px-1.5 py-0.5 uppercase font-bold border ${combo.active ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300' : 'bg-amber-950/70 border-amber-500/40 text-amber-300'}`}>
+                        {combo.active ? 'Published' : 'Hidden'}
+                      </span>
+                    </div>
                     <h4 className="font-bold text-white uppercase text-sm mt-1">{combo.title}</h4>
                     <p className="text-[11px] text-neutral-400 font-sans mb-2">{combo.subTitle}</p>
 
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
                       <span className="text-red-500 font-bold text-sm">₹{combo.comboPrice.toLocaleString('en-IN')}</span>
                       <span className="text-neutral-500 line-through text-xs">₹{combo.originalPrice.toLocaleString('en-IN')}</span>
+                      {combo.priceUsd ? <span className="text-emerald-400 text-[10px] border border-emerald-500/30 px-1.5 py-0.5">USD ${combo.priceUsd}</span> : null}
                     </div>
 
                     <div className="text-[10px] text-neutral-400 font-sans">
@@ -1484,16 +1549,36 @@ export default function MasterAdminPage() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteCombo(combo.id)}
-                    className="p-1.5 text-neutral-500 hover:text-red-400 cursor-pointer self-start"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex sm:flex-col items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditComboModal(combo)}
+                      title="Edit Combo"
+                      className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleComboActive(combo)}
+                      title={combo.active ? 'Hide from Storefront' : 'Publish to Storefront'}
+                      className="px-2 py-1 text-[9px] uppercase border border-white/15 text-neutral-300 hover:border-white cursor-pointer"
+                    >
+                      {combo.active ? 'Hide' : 'Show'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCombo(combo.id)}
+                      title="Delete Combo"
+                      className="p-1.5 text-neutral-500 hover:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
+            )}
           </section>
         )}
 
@@ -1690,6 +1775,17 @@ export default function MasterAdminPage() {
                     ))}
                   </tbody>
                 </table>
+                {visibleProductCount < products.length && (
+                  <div className="pt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleProductCount((c) => c + 40)}
+                      className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-mono uppercase text-neutral-300 cursor-pointer transition-colors"
+                    >
+                      Show 40 More ({products.length - visibleProductCount} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -1703,9 +1799,9 @@ export default function MasterAdminPage() {
               {orderTotals.attention > 0 ? ` ${orderTotals.attention} order(s) need your attention right now.` : ''}
             </p>
             <div className="flex flex-wrap gap-3">
-              <a href="/admin/orders" className="px-5 py-3 bg-white text-black font-bold uppercase text-xs">Open orders ({orderTotals.total})</a>
-              <a href="/admin/orders?attention=1" className="px-5 py-3 border border-white/30 text-white font-bold uppercase text-xs">Needs attention ({orderTotals.attention})</a>
-              <a href="/admin/returns" className="px-5 py-3 border border-white/30 text-white font-bold uppercase text-xs">Returns</a>
+              <Link href={adminHref('/orders')} className="px-5 py-3 bg-white text-black font-bold uppercase text-xs">Open orders ({orderTotals.total})</Link>
+              <Link href={adminHref('/orders?attention=1')} className="px-5 py-3 border border-white/30 text-white font-bold uppercase text-xs">Needs attention ({orderTotals.attention})</Link>
+              <Link href={adminHref('/returns')} className="px-5 py-3 border border-white/30 text-white font-bold uppercase text-xs">Returns</Link>
             </div>
           </section>
         )}
@@ -1721,6 +1817,14 @@ export default function MasterAdminPage() {
               </div>
             </div>
 
+            {reviews.length === 0 ? (
+              <div className="p-6 bg-[#1A1A1A] border border-white/10 text-neutral-400 font-mono text-xs space-y-1">
+                <p className="text-white font-bold uppercase">Verified-Buyer Reviews Not Yet Active</p>
+                <p className="font-sans text-neutral-400">
+                  Unverified static testimonials have been removed. The homepage showcases truthful Atelier Material &amp; Craftsmanship Standards until post-purchase verified reviews are collected.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-3">
               {reviews.map((rev) => (
                 <div
@@ -1764,6 +1868,7 @@ export default function MasterAdminPage() {
                 </div>
               ))}
             </div>
+            )}
           </section>
         )}
 
@@ -1947,7 +2052,7 @@ export default function MasterAdminPage() {
                 {editingProductId ? (
                   <div className="text-[10px] text-neutral-400 leading-relaxed flex items-end pb-2">
                     <span>
-                      Stock is changed in <a href="/admin/inventory" className="underline">Inventory</a>, so saving this form can never overwrite units customers just bought.
+                      Stock is changed in <Link href={adminHref('/inventory')} className="underline">Inventory</Link>, so saving this form can never overwrite units customers just bought.
                     </span>
                   </div>
                 ) : (
@@ -2525,16 +2630,22 @@ export default function MasterAdminPage() {
 
       {isComboModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#141414] border border-white/20 p-6 font-mono text-xs text-white shadow-2xl">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#141414] border border-white/20 p-6 font-mono text-xs text-white shadow-2xl">
             <div className="flex justify-between items-center pb-3 border-b border-white/10 mb-4">
               <span className="font-bold text-sm uppercase tracking-wider flex items-center gap-2">
                 <Gift className="w-4 h-4 text-purple-400" />
-                Add Curated Combo / Gift Set
+                {editingComboId ? 'Edit Curated Combo / Gift Set' : 'Add Curated Combo / Gift Set'}
               </span>
               <button onClick={() => setIsComboModalOpen(false)} className="text-neutral-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {comboError && (
+              <div role="alert" className="mb-3 p-2.5 bg-red-950/60 border border-red-500/40 text-red-300 text-[11px]">
+                {comboError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveCombo} className="space-y-3.5">
               <div>
@@ -2632,6 +2743,38 @@ export default function MasterAdminPage() {
                 />
               </div>
 
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">USD Price (.com opt)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={comboPriceUsd}
+                    onChange={(e) => setComboPriceUsd(e.target.value)}
+                    placeholder="e.g. 99"
+                    className="w-full bg-[#1A1A1A] border border-white/15 p-2 text-xs text-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Sort Order</label>
+                  <input
+                    type="number"
+                    value={comboSortOrder}
+                    onChange={(e) => setComboSortOrder(Number(e.target.value))}
+                    className="w-full bg-[#1A1A1A] border border-white/15 p-2 text-xs text-white focus:outline-none"
+                  />
+                </div>
+                <label className="flex items-center gap-2 pt-5 cursor-pointer text-[10px] uppercase text-neutral-300">
+                  <input
+                    type="checkbox"
+                    checked={comboActive}
+                    onChange={(e) => setComboActive(e.target.checked)}
+                  />
+                  <span>Published</span>
+                </label>
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
                 <button
                   type="button"
@@ -2642,9 +2785,10 @@ export default function MasterAdminPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold uppercase text-xs shadow-lg cursor-pointer"
+                  disabled={isSavingCombo}
+                  className="px-6 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold uppercase text-xs shadow-lg cursor-pointer"
                 >
-                  Save Combo
+                  {isSavingCombo ? 'Saving...' : editingComboId ? 'Update Combo' : 'Save Combo'}
                 </button>
               </div>
             </form>

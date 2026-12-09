@@ -78,7 +78,7 @@ export const PRODUCTS_CATALOG: ProductDetail[] = [
     tannage: 'Traditional 60-Day Pit Tanning',
     threadSpec: 'Heavy Hand-Waxed Stitching',
     images: [
-      '/HeirloomValut.png',
+      '/HeirloomVault.png',
       '/BodyAcclimation.png',
     ],
   },

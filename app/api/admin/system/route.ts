@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { adminGate, fail, ipOf, ok } from '@/lib/adminApi';
 import { adminConfigured } from '@/lib/adminAuth';
+import { getAdminBasePath } from '@/lib/adminRoute';
 import { audit } from '@/lib/audit';
 import { fxStatus, refreshFxRates, resetFxCache } from '@/lib/fx';
 import { runMaintenance } from '@/lib/maintenance';
@@ -27,6 +28,7 @@ function readiness(): Check[] {
     c('db', 'Database URL', has('DATABASE_URL'), true, 'DATABASE_URL (Neon pooled connection string)'),
     c('secret', 'APP_SECRET (32+ chars)', (process.env.APP_SECRET || '').length >= 32, true, 'Random 48+ character string. Used to sign OTPs and sessions.'),
     c('admin', 'Admin login', adminConfigured(), true, 'ADMIN_PASSWORD (12+ chars) and ADMIN_SESSION_SECRET (32+ chars)'),
+    c('admin-route', 'Private admin path', Boolean(getAdminBasePath()), true, 'ADMIN_ROUTE_PATH (private single-segment URL path, 8+ chars, never /admin, never NEXT_PUBLIC_)'),
     c('urls', 'Site URLs (https)', siteOk(config.siteUrlIn) && siteOk(config.siteUrlGlobal), isProd, 'SITE_URL_IN and SITE_URL_GLOBAL must be your real https:// domains'),
     c('india-hosts', 'India host list', config.indiaHosts.length > 0, true, 'INDIA_HOSTS = your .in domains, comma separated'),
     c('razorpay', 'Razorpay keys (India payments)', has('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'), true, 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET'),

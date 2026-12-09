@@ -186,7 +186,7 @@ export default function ContactConciergePage() {
           : 'Orders are packed and handed to the courier within 1 to 2 working days. Delivery usually takes 3 to 7 working days after dispatch (metros are often faster). You get a tracking number by e-mail.',
     },
     {
-      q: 'What if the belt or shoe size doesnâ€™t fit me?',
+      q: 'What if the belt or shoe size doesn’t fit me?',
       a: 'Unused items in their original condition can be returned within the return window shown on our Returns page. Open the order in My Account and choose Return, or write to us and we will help.',
     },
   ];

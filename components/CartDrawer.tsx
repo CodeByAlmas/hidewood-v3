@@ -8,6 +8,7 @@ import { TextRoll } from './Navbar';
 import { useCartStore } from '@/store/useCartStore';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useRegion } from '@/context/RegionContext';
+import { sizeLabel } from '@/lib/clientFormat';
 
 export interface CartItem {
   id: string;
@@ -226,7 +227,7 @@ export default function CartDrawer({
 
                         {item.size && (
                           <div className="mt-1 inline-block border border-black/15 bg-white px-2 py-0.5 text-[10px] font-mono text-neutral-600">
-                            Size: <span className="font-bold text-black">{item.size}&quot;</span>
+                            Size: <span className="font-bold text-black">{sizeLabel(item.size)}</span>
                           </div>
                         )}
                       </div>

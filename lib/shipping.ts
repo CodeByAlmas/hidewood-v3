@@ -185,7 +185,6 @@ export async function applyTrackingUpdate(u: {
     if (!o) return null;
     await tx.order.update({ where: { id: o.id }, data: { shiprocketStatus: label } });
     const key = `trk:${kind}:${label.toLowerCase()}`;
-    const visible = kind in TITLES;
     const title = TITLES[kind] ?? label;
     const live = ['CRAFTING', 'PAID', 'COD_PLACED', 'IN_TRANSIT'].includes(o.status);
     const fx: { notify?: 'DELIVERED'; alert?: string[] } = {};

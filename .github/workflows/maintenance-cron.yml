@@ -1,0 +1,28 @@
+name: Hidewood Maintenance Cron
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run-maintenance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger maintenance endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CRON_URL: ${{ vars.HIDEWOOD_CRON_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$CRON_URL" ]; then
+            echo "CRON_SECRET or HIDEWOOD_CRON_URL is not configured; skipping safely."
+            exit 0
+          fi
+          status=$(curl -sS -o /tmp/cron_resp.json -w "%{http_code}" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$CRON_URL")
+          echo "Maintenance endpoint HTTP status: $status"
+          if [ "$status" -ne 200 ]; then
+            echo "Maintenance cron call failed with status $status"
+            exit 1
+          fi

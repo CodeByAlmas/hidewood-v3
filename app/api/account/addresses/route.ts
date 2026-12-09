@@ -26,6 +26,7 @@ export async function POST(req: Request) {
   const parsed = addressBookSchema(region).safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: firstError(parsed.error) }, 400);
   const { _ship, isDefault, ...d } = parsed.data;
+  void _ship;
 
   const count = await prisma.address.count({ where: { userId: a.user.id } });
   if (count >= MAX_ADDRESSES) return json({ error: `You can save up to ${MAX_ADDRESSES} addresses. Delete one first.` }, 400);
