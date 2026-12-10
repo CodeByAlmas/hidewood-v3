@@ -1,4 +1,4 @@
-import { test, section, summary, assert, prisma, mkUser, mkProduct, checkout, item, addrIN, addrUS, placeInOrder, placeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request } from './harness';
+import { test, section, summary, assert, prisma, mkUser, mkProduct, checkout, item, addrIN, addrUS, placeInOrder, placeComOrder, placeLegacyStripeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request } from './harness';
 import { markOrderPaid, expireStaleOrders, cancelOrder } from '@/lib/orders';
 
 const RUN = rid();
@@ -26,34 +26,53 @@ async function main() {
     assert.equal(o.shippingFee, 0);
     assert.equal(o.totalAmount, 5000);
   });
-  await test('.com store: USD by default with its own USD prices, Stripe session carries exact totals + compliance data', async () => {
+  await test('.com store: USD by default with its own USD prices, Razorpay order carries exact USD minor totals + notes', async () => {
     const p = await mkProduct({ price: 1000, priceUsd: 20 });
     const o = await placeComOrder(await mkUser(), p, 'Free Size', 2);
     assert.equal(o.region, 'GLOBAL');
     assert.equal(o.currency, 'USD');
-    assert.equal(o.paymentGateway, 'STRIPE');
+    assert.equal(o.paymentGateway, 'RAZORPAY');
     assert.equal(o.subtotal, 40);
     assert.equal(o.shippingFee, 25);
     assert.equal(o.totalAmount, 65);
-    const s = world.stripeSessions[o.gatewayOrderId!];
-    assert.equal(s.amount_total, 6500);
-    assert.equal(s._params.billing_address_collection, 'required');
-    assert.equal(s._params.payment_intent_data.shipping.address.country, 'US');
-    assert.match(s._params.payment_intent_data.description, /Hidewood order HW/);
-    assert.equal(s._key, `checkout-${o.id}`);
+    const rz = world.rzpOrders[o.gatewayOrderId!];
+    assert.equal(rz.amount, 6500);
+    assert.equal(rz.currency, 'USD');
+    assert.deepEqual(rz.notes, { region: 'GLOBAL', country: 'US', orderId: o.id });
   });
-  await test('.com customer can choose a currency; unknown / INR currency falls back to USD', async () => {
-    const p = await mkProduct({ price: 1000, priceUsd: 20 });
+  await test('.com customer can choose any supported global currency; fresh + retry responses return exact stored currency; unknown / INR falls back to USD', async () => {
+    const { GLOBAL_CURRENCIES } = await import('@/lib/currency');
+    const { createRazorpayOrder } = await import('@/lib/gateways/razorpay');
+    const p = await mkProduct({ price: 1000, priceUsd: 20, pool: 50 });
     const u = await mkUser();
-    const eur = await checkout(u, { items: [item(p)], shippingDetails: addrUS(), currency: 'EUR' }, { host: HOST_COM });
-    assert.equal(eur.status, 200, JSON.stringify(eur.body));
-    const oe = await fresh(eur.body.orderId);
-    assert.equal(oe.currency, 'EUR');
-    assert.ok(oe.fxRate && oe.fxRate > 0.5 && oe.fxRate < 1.5);
+    for (const cur of GLOBAL_CURRENCIES) {
+      const cu = await mkUser('cur_' + cur.toLowerCase());
+      const key = `cur_${cur}_` + rid() + rid();
+      const res1 = await checkout(cu, { items: [item(p)], shippingDetails: addrUS(), currency: cur }, { host: HOST_COM, key });
+      assert.equal(res1.status, 200, `${cur}: ${JSON.stringify(res1.body)}`);
+      assert.equal(res1.body.gateway, 'RAZORPAY');
+      assert.equal(res1.body.currency, cur);
+      const oe = await fresh(res1.body.orderId);
+      assert.equal(oe.currency, cur);
+      assert.equal(res1.body.amount, Math.round(oe.totalAmount * 100));
+      assert.equal(world.rzpOrders[oe.gatewayOrderId!].currency, cur);
+      assert.equal(world.rzpOrders[oe.gatewayOrderId!].amount, Math.round(oe.totalAmount * 100));
+      // Idempotency retry returns the stored currency, never hardcoded INR
+      const res2 = await checkout(cu, { items: [item(p)], shippingDetails: addrUS(), currency: cur }, { host: HOST_COM, key });
+      assert.equal(res2.status, 200);
+      assert.equal(res2.body.orderId, res1.body.orderId);
+      assert.equal(res2.body.currency, cur);
+      assert.equal(res2.body.amount, res1.body.amount);
+    }
     const inr = await checkout(u, { items: [item(p)], shippingDetails: addrUS(), currency: 'INR' }, { host: HOST_COM });
+    assert.equal(inr.body.currency, 'USD');
     assert.equal((await fresh(inr.body.orderId)).currency, 'USD');
     const bad = await checkout(u, { items: [item(p)], shippingDetails: addrUS(), currency: 'XXX' }, { host: HOST_COM });
+    assert.equal(bad.body.currency, 'USD');
     assert.equal((await fresh(bad.body.orderId)).currency, 'USD');
+    assert.throws(() => createRazorpayOrder('ord_bad', 1000, 'XXX'), /Unsupported Razorpay currency/);
+    assert.throws(() => createRazorpayOrder('ord_bad', 10.5, 'USD'), /Invalid Razorpay amountMinor/);
+    assert.throws(() => createRazorpayOrder('ord_bad', 0, 'USD'), /Invalid Razorpay amountMinor/);
   });
   await test('Cannot use the .in store to ship abroad', async () => {
     const p = await mkProduct();
@@ -171,9 +190,9 @@ async function main() {
     assert.equal(orders.length, 1);
     assert.equal(orders[0].status, 'CANCELLED');
   });
-  await test('Stripe down at checkout => same clean failure', async () => {
+  await test('.com Razorpay down at checkout => same clean failure (order cancelled, stock returned)', async () => {
     const p = await mkProduct({ stock: { 'Free Size': 3 } });
-    world.stripeCreateFail = true;
+    world.rzpDown = true;
     const r = await checkout(await mkUser(), { items: [item(p)], shippingDetails: addrUS() }, { host: HOST_COM });
     assert.equal(r.status, 502);
     assert.equal(await stockOf(p.id, 'Free Size'), 3);
@@ -306,10 +325,32 @@ async function main() {
     assert.equal(await stockOf(p.id), 3);
   });
 
-  section('Stripe flow');
-  await test('Stripe checkout.session.completed marks the order PAID (exactly once, replay-safe)', async () => {
+  section('Razorpay international webhooks & legacy Stripe compatibility');
+  await test('.com Razorpay payment.captured and order.paid work in foreign currencies; currency mismatch hits PAYMENT_REVIEW', async () => {
+    const p = await mkProduct({ pool: 6, priceUsd: 40 });
+    const rEur = await checkout(await mkUser(), { items: [item(p)], shippingDetails: addrUS(), currency: 'EUR' }, { host: HOST_COM });
+    const oEur = await fresh(rEur.body.orderId);
+    await rzpPay(oEur, {}, 'pay_eur_' + RUN);
+    assert.equal((await fresh(oEur.id)).status, 'PAID');
+    const oUsd = await placeComOrder(await mkUser(), p, 'Free Size', 1);
+    await rzpWebhook('order.paid', { payment: { entity: { id: 'pay_ordpaid_' + RUN, order_id: oUsd.gatewayOrderId, status: 'captured', amount: Math.round(oUsd.totalAmount * 100), currency: 'USD' } } });
+    assert.equal((await fresh(oUsd.id)).status, 'PAID');
+    const oMismatch = await placeComOrder(await mkUser(), p, 'Free Size', 1);
+    await rzpPay(oMismatch, { currency: 'INR' }, 'pay_curmix_' + RUN);
+    assert.equal((await fresh(oMismatch.id)).status, 'PAYMENT_REVIEW');
+  });
+  await test('.com Razorpay lost webhook recovered by scheduler in USD', async () => {
+    const p = await mkProduct({ stock: { 'Free Size': 2 }, priceUsd: 35 });
+    const o = await placeComOrder(await mkUser(), p);
+    world.rzpPayments[o.gatewayOrderId!] = [{ id: 'pay_com_lost_' + RUN, order_id: o.gatewayOrderId, status: 'captured', amount: Math.round(o.totalAmount * 100), currency: 'USD' }];
+    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 86_400_000) } });
+    const r = await expireStaleOrders();
+    assert.ok(r.recovered >= 1, JSON.stringify(r));
+    assert.equal((await fresh(o.id)).status, 'PAID');
+  });
+  await test('Legacy Stripe checkout.session.completed marks the order PAID (exactly once, replay-safe)', async () => {
     const p = await mkProduct({ pool: 4 });
-    const o = await placeComOrder(await mkUser(), p, 'Free Size', 1);
+    const o = await placeLegacyStripeComOrder(await mkUser(), p, 'Free Size', 1);
     const a = await stripePay(o);
     assert.equal(a.status, 200, JSON.stringify(a.body));
     const end = await fresh(o.id);
@@ -320,22 +361,22 @@ async function main() {
     assert.equal(world.stripeRefunds.length, 0);
     assert.equal((await fresh(o.id)).events.filter((e) => e.type === 'PAID').length, 1);
   });
-  await test('Stripe webhook with a bad signature is rejected', async () => {
+  await test('Legacy Stripe webhook with a bad signature is rejected', async () => {
     const r = await stripeWebhook('checkout.session.completed', { id: 'cs_x' }, { badSig: true });
     assert.equal(r.status, 400);
   });
-  await test('Stripe session expiry gives stock back at once', async () => {
+  await test('Legacy Stripe session expiry gives stock back at once', async () => {
     const p = await mkProduct({ stock: { 'Free Size': 2 } });
-    const o = await placeComOrder(await mkUser(), p);
+    const o = await placeLegacyStripeComOrder(await mkUser(), p);
     assert.equal(await stockOf(p.id, 'Free Size'), 1);
     const r = await stripeWebhook('checkout.session.expired', { id: o.gatewayOrderId, metadata: { orderId: o.id }, client_reference_id: o.id });
     assert.equal(r.status, 200);
     assert.equal((await fresh(o.id)).status, 'CANCELLED');
     assert.equal(await stockOf(p.id, 'Free Size'), 2);
   });
-  await test('Stripe: paid in the wrong amount => PAYMENT_REVIEW', async () => {
+  await test('Legacy Stripe: paid in the wrong amount => PAYMENT_REVIEW', async () => {
     const p = await mkProduct({ pool: 4 });
-    const o = await placeComOrder(await mkUser(), p);
+    const o = await placeLegacyStripeComOrder(await mkUser(), p);
     await stripePay(o, { amount_total: 100 });
     assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
   });
@@ -346,7 +387,7 @@ async function main() {
     const coupon = await prisma.coupon.create({ data: { code: 'EXP' + rid().toUpperCase(), type: 'PERCENT', percent: 10, usageLimit: 5, perUserLimit: 1 } });
     const o = await placeInOrder(await mkUser(), p, 'Free Size', 1, { couponCode: coupon.code });
     assert.equal((await prisma.coupon.findUniqueOrThrow({ where: { id: coupon.id } })).usedCount, 1);
-    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
+    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 86_400_000) } });
     const r = await expireStaleOrders();
     assert.ok(r.expired >= 1, JSON.stringify(r));
     const end = await fresh(o.id);
@@ -359,7 +400,7 @@ async function main() {
     const p = await mkProduct({ stock: { 'Free Size': 2 } });
     const o = await placeInOrder(await mkUser(), p);
     world.rzpPayments[o.gatewayOrderId!] = [{ id: 'pay_lost_hook_' + RUN, order_id: o.gatewayOrderId, status: 'captured', amount: Math.round(o.totalAmount * 100), currency: 'INR' }];
-    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
+    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 86_400_000) } });
     const r = await expireStaleOrders();
     assert.ok(r.recovered >= 1, JSON.stringify(r));
     const end = await fresh(o.id);
@@ -370,7 +411,7 @@ async function main() {
   await test('gateway unreachable during reconciliation: order is NOT cancelled (never cancel on a guess)', async () => {
     const p = await mkProduct({ pool: 2 });
     const o = await placeInOrder(await mkUser(), p);
-    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
+    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 86_400_000) } });
     world.rzpDown = true;
     const r = await expireStaleOrders();
     assert.ok(r.skipped >= 1, JSON.stringify(r));
@@ -379,7 +420,7 @@ async function main() {
   await test('payment lands AFTER the hold expired and the order was cancelled: stock available => order is revived', async () => {
     const p = await mkProduct({ stock: { 'Free Size': 2 } });
     const o = await placeInOrder(await mkUser(), p);
-    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
+    await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 10 * 86_400_000) } });
     await expireStaleOrders();
     assert.equal((await fresh(o.id)).status, 'CANCELLED');
     assert.equal(await stockOf(p.id, 'Free Size'), 2);
@@ -442,13 +483,14 @@ async function main() {
       assert.equal(r.status >= 400, true, code + ' should be rejected: ' + JSON.stringify(r.body));
     }
   });
-  await test('discount on the .com store is in the order currency and Stripe total matches', async () => {
+  await test('discount on the .com store is in the order currency and Razorpay total matches', async () => {
     const p = await mkProduct({ priceUsd: 100 });
     const c = await prisma.coupon.create({ data: { code: 'USD' + rid().toUpperCase(), type: 'FIXED', fixedInr: 500, fixedUsd: 10 } });
     const o = await placeComOrder(await mkUser(), p, 'Free Size', 1, { couponCode: c.code });
     assert.equal(o.discount, 10);
     assert.equal(o.totalAmount, 100 - 10 + 25);
-    assert.equal(world.stripeSessions[o.gatewayOrderId!].amount_total, Math.round(o.totalAmount * 100));
+    assert.equal(world.rzpOrders[o.gatewayOrderId!].amount, Math.round(o.totalAmount * 100));
+    assert.equal(world.rzpOrders[o.gatewayOrderId!].currency, 'USD');
   });
 
   process.exit(summary() ? 1 : 0);

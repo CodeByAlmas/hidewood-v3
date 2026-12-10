@@ -1942,7 +1942,7 @@ export default function MasterAdminPage() {
               </div>
               <div className="p-3 bg-white/5 border border-white/5">
                 <div className="text-neutral-500 text-[10px] uppercase">Payment Capture</div>
-                <div className="text-lg font-bold text-white mt-1">Stripe 3D-Secure 2.0</div>
+                <div className="text-lg font-bold text-white mt-1">Razorpay Verified Checkout</div>
               </div>
             </div>
           </section>

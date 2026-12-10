@@ -46,7 +46,7 @@ export default function TermsPage() {
 
       <Section title="5. Payment">
         <List>
-          <li>Online payments are processed by Razorpay (India) and Stripe (international). We never see your card or bank details.</li>
+          <li>Online payments are processed by Razorpay (India and supported international currencies). We never see your card or bank details.</li>
           <li>Items stay reserved for you for about half an hour while you pay. If payment is not completed in that time the order expires and the items go back on sale.</li>
           <li>If you are charged but the order cannot be confirmed, or you are charged twice, the money is refunded automatically. See <Link href="/returns" className="underline">Returns &amp; Refunds</Link>.</li>
           <li><strong>Cash on Delivery</strong> is available only in India, up to {inr(config.codMaxInr)} per order, after your mobile number is verified. We may refuse or switch off Cash on Delivery for customers who have refused delivery before, or who have too many open orders.</li>

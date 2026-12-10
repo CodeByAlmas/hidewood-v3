@@ -1,4 +1,4 @@
-import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, call, rid, sent, world, fresh, placeInOrder, placeComOrder, rzpWebhook, rzpPayment, HOST_COM, HOST_IN } from './harness';
+import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, call, rid, sent, world, fresh, placeInOrder, placeLegacyStripeComOrder, rzpWebhook, rzpPayment, HOST_COM, HOST_IN } from './harness';
 import { processOutbox } from '@/lib/notify/outbox';
 
 const H = async (p: string) => (await import(p)) as any;
@@ -185,7 +185,7 @@ async function main() {
     const { expireStaleOrders } = await import('@/lib/orders');
     const stuck: string[] = [];
     for (let i = 0; i < 3; i++) {
-      const o = await placeComOrder(await mkUser(), await mkProduct({ pool: 5 })); // a Stripe order
+      const o = await placeLegacyStripeComOrder(await mkUser(), await mkProduct({ pool: 5 })); // a legacy Stripe order
       await prisma.order.update({ where: { id: o.id }, data: { expiresAt: new Date(Date.now() - 3 * 86_400_000) } });
       stuck.push(o.id);
     }

@@ -1,6 +1,5 @@
 import { NextResponse, after } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { config, siteUrl } from '@/lib/config';
 import { getRegion } from '@/lib/region';
 import { resolveCurrency } from '@/lib/currency';
 import { buildQuote, QuoteError } from '@/lib/pricing';
@@ -10,10 +9,9 @@ import { getUserFromRequest } from '@/lib/auth/session';
 import { placeOrder, CheckoutError } from '@/lib/checkout';
 import { cancelUnpaid } from '@/lib/orders';
 import { notifyOrderPlaced } from '@/lib/notify/events';
-import { createStripeSession, getStripe } from '@/lib/gateways/stripe';
+import { getStripe } from '@/lib/gateways/stripe';
 import { createRazorpayOrder } from '@/lib/gateways/razorpay';
 import { checkServiceability } from '@/lib/gateways/shiprocket';
-import { orderLabel } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +40,7 @@ async function respondFor(order: any): Promise<NextResponse> {
       razorpayOrderId: order.gatewayOrderId,
       keyId: process.env.RAZORPAY_KEY_ID,
       amount: Math.round(order.totalAmount * 100),
-      currency: 'INR',
+      currency: String(order.currency || 'INR').toUpperCase(),
       prefill: { name: order.customerName, email: order.customerEmail, contact: order.customerPhone },
     });
   }
@@ -121,7 +119,7 @@ export async function POST(req: Request) {
 
     // ---- 5. Create order + hold stock + consume coupon, atomically ---------------------------------
     const isCod = paymentMethod === 'COD';
-    const gateway = isCod ? 'COD' : region === 'IN' ? 'RAZORPAY' : 'STRIPE';
+    const gateway = isCod ? 'COD' : 'RAZORPAY';
     const { order, created } = await placeOrder({ user, region, quote, shipping, paymentMethod, gateway, key, ip });
     if (!created) return respondFor(order);
 
@@ -165,7 +163,10 @@ export async function POST(req: Request) {
     // ---- 6. Hand over to the payment gateway -----------------------------------------------------
     try {
       if (gateway === 'RAZORPAY') {
-        const rz = await createRazorpayOrder(order.id, quote.totalMinor);
+        const rz = await createRazorpayOrder(order.id, quote.totalMinor, quote.currency, {
+          region,
+          country: shipping.country,
+        });
         await prisma.order.update({ where: { id: order.id }, data: { gatewayOrderId: rz.id } });
         return NextResponse.json({
           gateway: 'RAZORPAY',
@@ -173,40 +174,12 @@ export async function POST(req: Request) {
           razorpayOrderId: rz.id,
           keyId: process.env.RAZORPAY_KEY_ID,
           amount: quote.totalMinor,
-          currency: 'INR',
+          currency: order.currency,
           prefill: { name: shipping.name, email: user.email, contact: shipping.phone },
         });
       }
 
-      const session = await createStripeSession({
-        orderId: order.id,
-        orderLabel: orderLabel(order.orderNumber),
-        email: user.email,
-        currency: quote.currency.toLowerCase(),
-        baseUrl: siteUrl(region),
-        lines: quote.lines.map((l) => ({
-          name: `${l.name} (Size: ${l.size})`,
-          image: l.image,
-          unitMinor: l.unitMinor,
-          quantity: l.quantity,
-        })),
-        extras: [{ name: 'International Shipping', amountMinor: quote.shippingMinor }],
-        discountMinor: quote.discountMinor,
-        expiresInMinutes: config.checkoutSessionMinutes,
-        shipping: {
-          name: shipping.name,
-          phone: shipping.phone,
-          address: {
-            line1: shipping.address.slice(0, 200),
-            city: shipping.city,
-            ...(shipping.state ? { state: shipping.state } : {}),
-            postal_code: shipping.pincode,
-            country: shipping.country,
-          },
-        },
-      });
-      await prisma.order.update({ where: { id: order.id }, data: { gatewayOrderId: session.id } });
-      return NextResponse.json({ gateway: 'STRIPE', sessionUrl: session.url, orderId: order.id });
+      throw new Error(`Unsupported checkout gateway: ${gateway}`);
     } catch (gwErr) {
       console.error('Payment gateway error for order', order.id, gwErr);
       await cancelUnpaid(order.id, 'GATEWAY_ERROR'); // gives the stock + coupon back immediately

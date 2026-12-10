@@ -25,7 +25,7 @@ export default function PrivacyPage() {
         <List>
           <li><strong>Account:</strong> your e-mail address (you sign in with a one-time code sent to it), name, and phone number if you give one.</li>
           <li><strong>Orders:</strong> what you bought, delivery name, address, phone number, order and payment status, invoices, returns and refunds.</li>
-          <li><strong>Payments:</strong> card, UPI and bank details are entered on our payment partners’ secure pages (Razorpay in India, Stripe internationally). We never see or store your full card number, CVV, UPI PIN or net-banking password. We receive only the payment status and a reference.</li>
+          <li><strong>Payments:</strong> card, UPI and bank details are entered on our payment partner’s secure pages (Razorpay). We never see or store your full card number, CVV, UPI PIN or net-banking password. We receive only the payment status and a reference.</li>
           <li><strong>Cash on Delivery verification:</strong> your mobile number and the SMS code we send to confirm it.</li>
           <li><strong>Messages and sign-ups:</strong> what you write to us through the contact, corporate-gifting or early-access forms.</li>
           <li><strong>Technical data:</strong> IP address, browser and device type and security logs, used to prevent fraud, bots and abuse and to limit repeated requests.</li>
@@ -46,7 +46,7 @@ export default function PrivacyPage() {
       <Section title="4. Who we share it with">
         <p>We do not sell your personal data. We share it only with the companies that help us serve you, and only what they need:</p>
         <List>
-          <li><strong>Payment providers</strong> (Razorpay, Stripe) to take and refund payments.</li>
+          <li><strong>Payment provider</strong> (Razorpay) to take and refund payments.</li>
           <li><strong>Logistics partners</strong> (Shiprocket and the couriers it books) to deliver and return parcels: your name, phone number, address and order contents.</li>
           <li><strong>E-mail and SMS providers</strong> to deliver login codes and order messages.</li>
           <li><strong>Bot protection</strong> (Cloudflare Turnstile) on the login and verification steps, where enabled.</li>

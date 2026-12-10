@@ -1,4 +1,4 @@
-import { test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, addrUS, placeInOrder, placeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request, checkout, type TUser } from './harness';
+import { test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, addrUS, placeInOrder, placeComOrder, placeLegacyStripeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request, checkout, type TUser } from './harness';
 import { shipOrder, manualShip, applyTrackingUpdate } from '@/lib/shipping';
 import { createRefund } from '@/lib/refunds';
 import { cancelOrder } from '@/lib/orders';
@@ -20,7 +20,7 @@ async function paidCom(o: { priceUsd?: number; qty?: number } = {}) {
   const user = await mkUser();
   const p = await mkProduct({ priceUsd: o.priceUsd ?? 50, pool: 50 });
   const ord = await placeComOrder(user, p, 'Free Size', o.qty ?? 1);
-  await stripePay(ord, {}, pid('pi'));
+  await rzpPay(ord, {}, pid('pay'));
   return { user, p, o: await fresh(ord.id) };
 }
 async function codIn(user: TUser, p: { id: string }, qty = 1, over: Record<string, unknown> = {}) {
@@ -361,8 +361,20 @@ async function main() {
     await failRefund((r as any).refund.gatewayRefundId, 'bank rejected');
     assert.equal((await prisma.refund.findUniqueOrThrow({ where: { id: (r as any).refund.id } })).status, 'FAILED');
   });
-  await test('Stripe refund path: full refund of an international order', async () => {
+  await test('Razorpay international refund path: full refund of a .com order', async () => {
     const { o } = await paidCom({ priceUsd: 60 });
+    const r = await createRefund({ orderId: o.id, reason: 'Customer request', initiatedBy: 'ADMIN' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(world.rzpRefunds.length, 1);
+    assert.equal(world.rzpRefunds[0].amount, Math.round(o.totalAmount * 100));
+    assert.equal((await fresh(o.id)).status, 'REFUNDED');
+  });
+  await test('Legacy Stripe refund path: full refund of a historical international Stripe order', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ priceUsd: 60, pool: 50 });
+    const ord = await placeLegacyStripeComOrder(user, p, 'Free Size', 1);
+    await stripePay(ord, {}, pid('pi'));
+    const o = await fresh(ord.id);
     const r = await createRefund({ orderId: o.id, reason: 'Customer request', initiatedBy: 'ADMIN' });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(world.stripeRefunds.length, 1);

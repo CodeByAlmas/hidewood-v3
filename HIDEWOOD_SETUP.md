@@ -6,7 +6,7 @@ One codebase serves two stores:
 |---|---|---|
 | Prices | Rupees (INR), set per product | US dollars by default; the visitor may choose EUR, GBP, AED, AUD, CAD or SGD |
 | Delivery | India only | The countries in `SHIP_COUNTRIES` (India is refused) |
-| Payment | Razorpay (UPI, cards, netbanking) and Cash on Delivery | Stripe |
+| Payment | Razorpay (UPI, cards, netbanking) and Cash on Delivery | Razorpay International Payments (supported foreign currencies) |
 | Shipping | Shiprocket domestic | Shiprocket international |
 
 Which store a visitor sees is decided **only by the domain they opened** (`INDIA_HOSTS`). Nothing the browser sends
@@ -44,8 +44,8 @@ Use HTTPS only. Login cookies are marked Secure in production and will not work 
 
 | Where | URL | Notes |
 |---|---|---|
-| Razorpay > Webhooks | `https://hidewood.in/api/webhook/razorpay` | events `payment.captured`, `order.paid`, `payment.failed`; copy the secret to `RAZORPAY_WEBHOOK_SECRET`. Keep **international payments OFF** in Razorpay so only Indian methods can pay rupee prices. |
-| Stripe > Webhooks | `https://hidewood.com/api/webhook/stripe` | events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired` |
+| Razorpay > Webhooks | `https://hidewood.in/api/webhook/razorpay` (or `.com`) | events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`, `refund.created`, `refund.failed`; copy the secret to `RAZORPAY_WEBHOOK_SECRET`. Ensure International Payments is enabled in Razorpay Dashboard for all supported `.com` currencies (`USD`, `EUR`, `GBP`, `AED`, `AUD`, `CAD`, `SGD`). |
+| Stripe > Webhooks (optional legacy) | `https://hidewood.com/api/webhook/stripe` | only needed if historical Stripe orders/refunds remain open; new `.com` checkouts use Razorpay. |
 | Shiprocket (tracking webhook, see Shiprocket Settings > API; ask their support if you cannot find it) | `https://hidewood.in/api/webhook/courier` | send the header `x-api-key` = `SHIPROCKET_WEBHOOK_TOKEN`. Gives live tracking, delivered / RTO updates. If it is missing, the scheduler still checks tracking, just more slowly. |
 | Scheduler | `GET https://hidewood.in/api/cron/maintenance` with header `Authorization: Bearer <CRON_SECRET>` | every 5-10 minutes. `vercel.json` already contains it (every 10 minutes). **On Vercel's Hobby plan cron jobs may run only once a day, and a more frequent schedule makes the deployment fail** (the Hobby plan is also meant for personal, non-commercial projects). A real store should use Vercel Pro; otherwise remove the `crons` block from `vercel.json` and call the URL every 5 minutes from cron-job.org or GitHub Actions. |
 
@@ -68,7 +68,7 @@ Change the numbers in `.env` if your policy differs (`RETURN_WINDOW_DAYS`, shipp
 ## 7. What a customer can do
 
 Browse and filter, pick a size (sold-out sizes are disabled, "only 2 left" is shown), add to bag, log in with an e-mail code (no password), save addresses, pay online
-(Razorpay / Stripe) or Cash on Delivery (phone confirmed by SMS code), apply a coupon, see a GST invoice, track the parcel, cancel before packing, request a return after delivery,
+(Razorpay) or Cash on Delivery (phone confirmed by SMS code), apply a coupon, see a GST invoice, track the parcel, cancel before packing, request a return after delivery,
 and get an e-mail at each step. The same payment can never be taken twice and an order can never be placed for a price or quantity the server did not calculate itself.
 
 ## 8. What you can do in the admin (`/admin`)
@@ -83,9 +83,8 @@ Orders (pack, ship through Shiprocket, print label/invoice, cancel, refund, note
 | Razorpay test UPI / card success (.in) | order PAID once, stock reduced once, confirmation e-mail |
 | Razorpay: close the popup and click Pay again | same order, no second order |
 | Razorpay: failed card, retry | same order, one payment |
-| Stripe `4242 4242 4242 4242` (.com) | PAID |
-| Stripe `4000 0000 0000 0002` | declined, can retry |
-| Stripe: close the tab, wait 31 minutes | order becomes CANCELLED, stock back |
+| Razorpay international test card (.com USD/EUR/etc.) | order PAID in chosen currency once, stock reduced once, confirmation e-mail |
+| Razorpay international card declined / modal closed | order remains PENDING until 36m hold expires or retried cleanly |
 | Stop the server during payment, start it again | the gateway retries the webhook, order becomes PAID |
 | Double-click "Place order" | one order |
 | DevTools: change quantity, price or currency in the request | rejected or ignored |

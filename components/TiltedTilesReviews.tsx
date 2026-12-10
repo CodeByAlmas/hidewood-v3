@@ -85,10 +85,10 @@ const STANDARDS_COL_3: AtelierStandardTile[] = [
     id: 'std-07',
     specLabel: '07 // ENCRYPTED CHECKOUT',
     pillar: 'Server-Verified Totals',
-    location: 'Razorpay & Stripe',
+    location: 'Razorpay & COD',
     title: 'Protected Payments & COD',
     summary:
-      'Online payments run through Razorpay and Stripe webhooks; eligible India pincodes also support SMS-verified Cash on Delivery.',
+      'Online payments run through Razorpay with server-side webhook verification; eligible India pincodes also support SMS-verified Cash on Delivery.',
     image: '/banners/banner-accessories.png',
   },
   {

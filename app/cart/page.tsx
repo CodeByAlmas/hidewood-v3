@@ -607,7 +607,7 @@ export default function CartCheckoutPage() {
 
                   <div className="p-3 bg-neutral-50 border border-black/10 flex items-center gap-2 text-[10px] font-mono text-neutral-600">
                     <ShieldCheck className="w-4 h-4 text-black shrink-0" />
-                    <span>{isIndia ? 'Online payments are processed by Razorpay. We never see your card or UPI details.' : 'Payments are processed by Stripe. We never see your card details.'}</span>
+                    <span>{isIndia ? 'Online payments are processed by Razorpay. We never see your card or UPI details.' : 'Online payments are processed by Razorpay. We never see your card details.'}</span>
                   </div>
 
                   <button

@@ -271,6 +271,42 @@ export async function placeComOrder(user: TUser, p: { id: string }, size = 'Free
   assert.equal(r.status, 200, 'checkout failed: ' + JSON.stringify(r.body));
   return prisma.order.findUniqueOrThrow({ where: { id: r.body.orderId }, include: { items: true } });
 }
+/** Creates a synthetic legacy STRIPE order in DB + fake Stripe session so historical Stripe compatibility stays tested. */
+export async function placeLegacyStripeComOrder(user: TUser, p: { id: string }, size = 'Free Size', qty = 1) {
+  const { placeOrder } = await import('@/lib/checkout');
+  const { buildQuote } = await import('@/lib/pricing');
+  const { addressSchema } = await import('@/lib/validate');
+  const shipping = addressSchema('GLOBAL').parse(addrUS());
+  const quote = await buildQuote({
+    items: [item(p, size, qty)],
+    region: 'GLOBAL',
+    currency: 'USD',
+    country: shipping.country,
+    paymentMethod: 'ONLINE',
+    userId: user.id,
+    couponMode: 'strict',
+  });
+  const sessionUser = await prisma.user.findUniqueOrThrow({
+    where: { id: user.id },
+    select: { id: true, email: true, name: true, phone: true, codBlocked: true, codFailures: true, marketingOptIn: true, createdAt: true },
+  });
+  const key = 'legacy_' + rid() + rid();
+  const { order } = await placeOrder({ user: sessionUser, region: 'GLOBAL', quote, shipping, paymentMethod: 'ONLINE', gateway: 'STRIPE', key, ip: null });
+  const csId = 'cs_legacy_' + rid();
+  world.stripeSessions[csId] = {
+    id: csId,
+    status: 'open',
+    payment_status: 'unpaid',
+    url: 'https://checkout.stripe.com/c/' + csId,
+    amount_total: quote.totalMinor,
+    currency: 'usd',
+    payment_intent: null,
+    metadata: { orderId: order.id },
+    client_reference_id: order.id,
+  };
+  await prisma.order.update({ where: { id: order.id }, data: { gatewayOrderId: csId } });
+  return prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+}
 
 // ───────────── gateway events ─────────────
 export async function rzpWebhook(event: string, payload: any, o: { id?: string; badSig?: boolean } = {}) {
@@ -280,16 +316,16 @@ export async function rzpWebhook(event: string, payload: any, o: { id?: string; 
   const res = await POST(new Request('https://hidewood.in/api/webhook/razorpay', { method: 'POST', headers: { 'x-razorpay-signature': o.badSig ? 'bad' : sig, 'x-razorpay-event-id': o.id || 'evt_' + rid() }, body: raw }));
   return { status: res.status, body: await res.json() };
 }
-export const rzpPayment = (o: { gatewayOrderId: string | null; totalAmount: number }, id = 'pay_' + rid(), over: Record<string, unknown> = {}) => ({
+export const rzpPayment = (o: { gatewayOrderId: string | null; totalAmount: number; currency?: string }, id = 'pay_' + rid(), over: Record<string, unknown> = {}) => ({
   id,
   order_id: o.gatewayOrderId,
   status: 'captured',
   captured: true,
   amount: Math.round(o.totalAmount * 100),
-  currency: 'INR',
+  currency: o.currency || 'INR',
   ...over,
 });
-export async function rzpPay(order: { gatewayOrderId: string | null; totalAmount: number }, over: Record<string, unknown> = {}, id?: string) {
+export async function rzpPay(order: { gatewayOrderId: string | null; totalAmount: number; currency?: string }, over: Record<string, unknown> = {}, id?: string) {
   const pay = rzpPayment(order, id, over);
   const r = await rzpWebhook('payment.captured', { payment: { entity: pay } });
   return { ...r, pay };

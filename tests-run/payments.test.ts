@@ -83,15 +83,35 @@ async function main() {
     assert.equal((await fresh(other.id)).status, 'PENDING');
     assert.equal(await stockOf(p.id), 3);
   });
-  await test('a Stripe / COD order can never be completed through the Razorpay endpoint', async () => {
+  await test('a legacy Stripe / COD order can never be completed through the Razorpay endpoint', async () => {
     const user = await mkUser();
     const p = await mkProduct({ pool: 5, priceUsd: 30 });
-    const { placeComOrder } = await import('./harness');
-    const o = await placeComOrder(user, p);
+    const { placeLegacyStripeComOrder } = await import('./harness');
+    const o = await placeLegacyStripeComOrder(user, p);
     const payId = pid();
     const r = await verify({ id: o.id, gatewayOrderId: o.gatewayOrderId }, payId);
     assert.equal(r.status, 404);
     assert.equal((await fresh(o.id)).status, 'PENDING');
+  });
+  await test('.com Razorpay USD order verifies cleanly via browser endpoint; INR payment on USD order goes to PAYMENT_REVIEW', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ pool: 5, priceUsd: 40 });
+    const { placeComOrder } = await import('./harness');
+    const o = await placeComOrder(user, p);
+    const payId = pid();
+    gatewayHas(rzpPayment(o, payId));
+    const okRes = await verify(o, payId);
+    assert.equal(okRes.status, 200, JSON.stringify(okRes.body));
+    assert.equal(okRes.body.status, 'PAID');
+    assert.equal((await fresh(o.id)).status, 'PAID');
+
+    const o2 = await placeComOrder(user, p);
+    const badPay = pid();
+    gatewayHas(rzpPayment(o2, badPay, { currency: 'INR' }));
+    const mismatchRes = await verify(o2, badPay);
+    assert.equal(mismatchRes.status, 200);
+    assert.equal(mismatchRes.body.status, 'REVIEW');
+    assert.equal((await fresh(o2.id)).status, 'PAYMENT_REVIEW');
   });
   await test('payment only "authorized" (not captured yet): browser is told to wait (202); the webhook finishes it later', async () => {
     const user = await mkUser();

@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import { requireEnv } from '../config';
+import { GLOBAL_CURRENCIES } from '../currency';
 
 const API = 'https://api.razorpay.com/v1';
+const SUPPORTED_RAZORPAY_CURRENCIES = new Set(['INR', ...GLOBAL_CURRENCIES]);
 
 function authHeader() {
   const id = requireEnv('RAZORPAY_KEY_ID');
@@ -29,14 +31,26 @@ export interface RazorpayOrder {
   status: string;
 }
 
-export function createRazorpayOrder(orderId: string, amountPaise: number) {
+export function createRazorpayOrder(
+  orderId: string,
+  amountMinor: number,
+  currency = 'INR',
+  notes?: Record<string, string>
+) {
+  const normalizedCurrency = String(currency || '').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(normalizedCurrency) || !SUPPORTED_RAZORPAY_CURRENCIES.has(normalizedCurrency)) {
+    throw new Error(`Unsupported Razorpay currency: ${currency}`);
+  }
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+    throw new Error(`Invalid Razorpay amountMinor: ${amountMinor}`);
+  }
   return rzp<RazorpayOrder>('/orders', {
     method: 'POST',
     body: JSON.stringify({
-      amount: amountPaise,
-      currency: 'INR',
+      amount: amountMinor,
+      currency: normalizedCurrency,
       receipt: orderId, // our order id
-      notes: { orderId },
+      notes: { ...(notes || {}), orderId },
     }),
   });
 }

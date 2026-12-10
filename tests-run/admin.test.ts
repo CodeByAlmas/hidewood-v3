@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, placeInOrder, placeComOrder, rzpPay, stripePay, world, sent, stockOf, fresh, HOST_COM, rid, call, checkout, adminToken, type TUser } from './harness';
+import { randomIp, test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, placeInOrder, placeComOrder, rzpPay, world, sent, stockOf, fresh, HOST_COM, rid, call, checkout, adminToken, type TUser } from './harness';
 import { RETURN_REASONS } from '@/lib/returns';
 import { orderLabel } from '@/lib/format';
 import { normalizeIndianPhone } from '@/lib/validate';
@@ -52,7 +52,7 @@ async function paidCom(user?: TUser) {
   const u = user || (await mkUser());
   const p = await mkProduct({ priceUsd: 50, pool: 50 });
   const ord = await placeComOrder(u, p, 'Free Size', 1);
-  await stripePay(ord, {}, pid('pi'));
+  await rzpPay(ord, {}, pid('pay'));
   return { user: u, p, o: await fresh(ord.id) };
 }
 async function codOrder(user: TUser, p: { id: string }, qty = 1) {
@@ -788,7 +788,9 @@ async function main() {
     for (const c of r.body.checks) assert.deepEqual(Object.keys(c).sort(), ['hint', 'id', 'label', 'ok', 'required']);
     const byId = Object.fromEntries(r.body.checks.map((c: any) => [c.id, c]));
     assert.equal(byId.razorpay.ok, true);
-    assert.equal(byId.stripe.ok, true);
+    assert.equal(byId.razorpay.required, true);
+    assert.equal(byId.stripe.required, false);
+    assert.equal(byId['stripe-wh'].required, false);
     assert.equal(byId.cron.ok, true);
     assert.equal(byId.email.ok, false, 'console mail provider is not production-ready and says so');
     for (const k of ['pendingOrders', 'review', 'rto', 'failedRefunds', 'manualRefunds', 'returnsOpen', 'notifPending', 'notifFailed', 'notifDead']) assert.equal(typeof r.body.queues[k], 'number', k);
