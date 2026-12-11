@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Privacy Policy',
   description: 'What personal data we collect, why, who we share it with and how you can control it.',
+  alternates: { canonical: '/privacy' },
+  openGraph: {
+    title: 'Privacy Policy | HIDEWOOD',
+    description: 'What personal data we collect, why, who we share it with and how you can control it.',
+    url: '/privacy',
+    type: 'website',
+  },
 };
 
 export default function PrivacyPage() {

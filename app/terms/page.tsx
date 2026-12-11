@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Terms & Conditions',
   description: 'The rules for buying from our stores, in plain language.',
+  alternates: { canonical: '/terms' },
+  openGraph: {
+    title: 'Terms & Conditions | HIDEWOOD',
+    description: 'The rules for buying from our stores, in plain language.',
+    url: '/terms',
+    type: 'website',
+  },
 };
 
 export default function TermsPage() {

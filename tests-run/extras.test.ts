@@ -279,6 +279,22 @@ async function main() {
       if (createdId) await prisma.combo.delete({ where: { id: createdId } }).catch(() => {});
     }
   });
+  await test('GET /api/combos degrades gracefully on missing Combo table (P2021) for public reads while failing closed for admin ?all=1', async () => {
+    const combosMod = await H(M.combos);
+    const { Prisma } = await import('@prisma/client');
+    const origFindMany = prisma.combo.findMany;
+    const p2021 = new Prisma.PrismaClientKnownRequestError('Missing table public.Combo', { code: 'P2021', clientVersion: '5.22.0' });
+    try {
+      (prisma.combo as unknown as { findMany: typeof origFindMany }).findMany = (() => Promise.reject(p2021)) as typeof origFindMany;
+      const pubRes = await call(combosMod.GET, '/api/combos', { method: 'GET', admin: false });
+      assert.equal(pubRes.status, 200);
+      assert.deepEqual(pubRes.body.combos, []);
+      const admRes = await call(combosMod.GET, '/api/combos?all=1', { method: 'GET', admin: true });
+      assert.equal(admRes.status, 500);
+    } finally {
+      (prisma.combo as unknown as { findMany: typeof origFindMany }).findMany = origFindMany;
+    }
+  });
 
   section('Admin route configuration validation');
   await test('getAdminBasePath fails closed on missing, short, reserved, or admin-prefixed paths', async () => {

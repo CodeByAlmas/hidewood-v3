@@ -284,15 +284,17 @@ export default function CategoryRunway({
             transition={{ duration: 1.05, ease: [0.16, 1, 0.3, 1] }}
             className="w-full"
           >
-            {/* 1. MOBILE TOUCH CARDS */}
-            <div className="flex md:hidden flex-col gap-3 w-full">
-              {CATEGORIES_DATA.map((cat) => {
+            {/* 1. MOBILE & TABLET TOUCH CARDS */}
+            <div className="flex flex-col md:grid md:grid-cols-2 lg:hidden gap-3 w-full">
+              {CATEGORIES_DATA.map((cat, idx) => {
                 const isLive = cat.status === 'In Stock';
                 return (
                   <div
                     key={`mobile-${cat.id}`}
                     onClick={() => setGlassModalCat(cat)}
-                    className="relative w-full h-44 bg-neutral-950 border border-black/15 overflow-hidden cursor-pointer group active:scale-[0.99] transition-transform"
+                    className={`relative w-full h-44 bg-neutral-950 border border-black/15 overflow-hidden cursor-pointer group active:scale-[0.99] transition-transform ${
+                      idx === 0 ? 'md:col-span-2' : ''
+                    }`}
                   >
                     <img
                       src={cat.image}
@@ -319,12 +321,12 @@ export default function CategoryRunway({
                       </span>
                     </div>
 
-                    <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-end justify-between text-white">
-                      <div>
+                    <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-end justify-between gap-2 text-white">
+                      <div className="min-w-0">
                         <h3 className="text-base font-black uppercase tracking-tight text-white leading-tight">
                           {cat.name}
                         </h3>
-                        <p className="text-[10px] text-neutral-300 line-clamp-1 max-w-[65vw] font-normal mt-0.5">
+                        <p className="text-[10px] text-neutral-300 line-clamp-1 max-w-[65vw] md:max-w-full font-normal mt-0.5">
                           {cat.tagline}
                         </p>
                       </div>
@@ -339,7 +341,7 @@ export default function CategoryRunway({
             </div>
 
             {/* 2. DESKTOP ACCORDION */}
-            <div className="hidden md:flex flex-row w-full gap-3 lg:gap-4 items-stretch">
+            <div className="hidden lg:flex flex-row w-full gap-3 lg:gap-4 items-stretch">
               {CATEGORIES_DATA.map((cat, idx) => {
                 const isSelected = activeCard === idx;
                 const isLive = cat.status === 'In Stock';
@@ -372,16 +374,18 @@ export default function CategoryRunway({
                       <span className="bg-black/80 backdrop-blur-md px-2 py-0.5 border border-white/10 font-bold shrink-0">
                         0{cat.num}
                       </span>
-                      <span
-                        className={`px-2 py-0.5 border font-bold text-[9px] shrink-0 flex items-center gap-1 ${
-                          isLive
-                            ? 'bg-white text-black border-white'
-                            : 'bg-black/70 backdrop-blur-md text-neutral-300 border-white/15'
-                        }`}
-                      >
-                        {!isLive && <Lock className="w-2.5 h-2.5" />}
-                        {cat.status}
-                      </span>
+                      {isSelected && (
+                        <span
+                          className={`px-2 py-0.5 border font-bold text-[9px] shrink-0 flex items-center gap-1 ${
+                            isLive
+                              ? 'bg-white text-black border-white'
+                              : 'bg-black/70 backdrop-blur-md text-neutral-300 border-white/15'
+                          }`}
+                        >
+                          {!isLive && <Lock className="w-2.5 h-2.5" />}
+                          {cat.status}
+                        </span>
+                      )}
                     </div>
 
                     <div className="absolute inset-x-0 bottom-0 p-4 lg:p-5 flex flex-col justify-end text-white overflow-hidden">

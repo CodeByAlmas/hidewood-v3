@@ -115,7 +115,7 @@ export default function CorporateGiftingPage() {
       }
     } catch (err) {
       console.error('Inquiry error:', err);
-      alert('Network issue. Please connect directly via WhatsApp.');
+      alert('Network issue. Please try again shortly.');
     } finally {
       setIsSubmitting(false);
     }
@@ -344,29 +344,46 @@ export default function CorporateGiftingPage() {
               </p>
 
               <div className="space-y-4 font-mono text-xs border-t border-white/10 pt-6">
-                <div className="flex items-center gap-3">
-                  <Mail className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>corporate@hidewood.in</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>+91 99999 99999 (Mon–Sat, 9AM to 7PM)</span>
-                </div>
+                {info?.contact?.email ? (
+                  <div className="flex items-center gap-3">
+                    <Mail className="w-4 h-4 text-amber-400 shrink-0" />
+                    <a href={`mailto:${info.contact.email}`} className="hover:underline">
+                      {info.contact.email}
+                    </a>
+                  </div>
+                ) : null}
+                {info?.contact?.phone ? (
+                  <div className="flex items-center gap-3">
+                    <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{info.contact.phone}</span>
+                  </div>
+                ) : null}
+                {!info?.contact?.email && !info?.contact?.phone ? (
+                  <p className="text-neutral-400 leading-relaxed">
+                    Submit the quote form on this page or message us through the{' '}
+                    <Link href="/contact" className="underline text-white">
+                      Contact page
+                    </Link>
+                    .
+                  </p>
+                ) : null}
               </div>
 
-              <div className="mt-8 pt-6 border-t border-white/10">
-                <a
-                  href={`https://wa.me/919999999999?text=${encodeURIComponent(
-                    'Hello HIDEWOOD team, I want to discuss a bulk corporate leather gifting order for our company.'
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs uppercase font-bold tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <span>Chat on WhatsApp</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </a>
-              </div>
+              {info?.contact?.whatsapp ? (
+                <div className="mt-8 pt-6 border-t border-white/10">
+                  <a
+                    href={`https://wa.me/${info.contact.whatsapp}?text=${encodeURIComponent(
+                      'Hello HIDEWOOD team, I want to discuss a bulk corporate leather gifting order for our company.'
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs uppercase font-bold tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>Chat on WhatsApp</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              ) : null}
             </div>
 
             {/* Right Inquiry Form */}

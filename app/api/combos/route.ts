@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { verifyAdminToken } from '@/lib/adminAuth';
 import { adminGate, fail, ipOf, ok } from '@/lib/adminApi';
@@ -8,8 +9,8 @@ import { comboInputSchema } from '@/lib/comboSchema';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const showAll = new URL(req.url).searchParams.get('all') === '1';
   try {
-    const showAll = new URL(req.url).searchParams.get('all') === '1';
     if (showAll) {
       const g = await adminGate(req);
       if (g) return g;
@@ -23,6 +24,10 @@ export async function GET(req: NextRequest) {
     if (showAll) res.headers.set('Cache-Control', 'no-store');
     return res;
   } catch (err) {
+    if (!showAll && err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2021') {
+      console.warn('Combo table is missing in target database; returning empty public list until schema sync.');
+      return ok({ combos: [] });
+    }
     console.error('Fetch combos error:', err);
     return fail('Failed to load combos', 500);
   }
