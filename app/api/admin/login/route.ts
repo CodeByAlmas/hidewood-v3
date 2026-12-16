@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ADMIN_COOKIE, adminConfigured, checkAdminPassword, createAdminSession } from '@/lib/adminAuth';
+import { adminCookieName, adminCookieOptions, adminConfigured, checkAdminPassword, createAdminSession } from '@/lib/adminAuth';
 import { audit } from '@/lib/audit';
 import { clientIp, rateLimit } from '@/lib/rateLimit';
 
@@ -27,12 +27,6 @@ export async function POST(req: NextRequest) {
   const session = createAdminSession()!;
   await audit('admin', 'admin.login.success', 'AdminSession', undefined, undefined, ip);
   const res = NextResponse.json({ ok: true }, { headers: NO_STORE });
-  res.cookies.set(ADMIN_COOKIE, session.value, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    path: '/',
-    maxAge: session.maxAge,
-  });
+  res.cookies.set(adminCookieName(), session.value, adminCookieOptions(session.maxAge));
   return res;
 }

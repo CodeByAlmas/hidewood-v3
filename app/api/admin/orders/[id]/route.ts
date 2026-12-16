@@ -127,6 +127,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       }
       case 'note': {
         const r = await addAdminNote(id, `Admin note: ${a.note}`);
+        await audit('admin', 'order.note', 'Order', id, { label, noteLength: a.note.length, ok: r.ok }, ip);
         return r.ok ? ok({ ok: true }) : fail(r.error, 404);
       }
       case 'mark-delivered':

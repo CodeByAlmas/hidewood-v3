@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { verifyAdminToken } from '@/lib/adminAuth';
+import { verifyAdminSession } from '@/lib/adminAuth';
 import { adminGate, fail, ipOf, ok } from '@/lib/adminApi';
 import { audit } from '@/lib/audit';
 import { comboInputSchema } from '@/lib/comboSchema';
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
       const g = await adminGate(req);
       if (g) return g;
     }
-    const isAdmin = showAll || verifyAdminToken(req);
+    const isAdmin = showAll || (await verifyAdminSession(req));
     const combos = await prisma.combo.findMany({
       where: showAll && isAdmin ? undefined : { active: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],

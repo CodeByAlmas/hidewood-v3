@@ -159,18 +159,27 @@ async function main() {
       else process.env.RESEND_API_KEY = old;
     }
   });
-  await test('logout ends this device only; logout-all ends every device', async () => {
+  await test('logout ends this device only; clears cookie, deletes Session row, denies account APIs; logout-all ends every device', async () => {
     const u = await mkUser();
     const s2 = await createSession(u.id);
     const m = await H('@/app/api/auth/logout/route');
     const out = await call(m.POST, '/api/auth/logout', { token: u.token, body: {} });
     assert.equal(out.status, 200);
+    const setCookie = out.res.headers.get('set-cookie') || '';
+    assert.match(setCookie, /Max-Age=0/i);
     assert.equal((await me(u.token)).body.user, null);
+    const prof = await H('@/app/api/account/profile/route');
+    const addr = await H('@/app/api/account/addresses/route');
+    const ords = await H('@/app/api/account/orders/route');
+    assert.equal((await call(prof.GET, '/api/account/profile', { token: u.token })).status, 401);
+    assert.equal((await call(addr.GET, '/api/account/addresses', { token: u.token })).status, 401);
+    assert.equal((await call(ords.GET, '/api/account/orders', { token: u.token })).status, 401);
     assert.equal((await me(s2.token)).body.user?.id, u.id);
     const s3 = await createSession(u.id);
     await call(m.POST, '/api/auth/logout', { token: s2.token, body: { all: true } });
     assert.equal((await me(s3.token)).body.user, null);
     assert.equal((await me(s2.token)).body.user, null);
+    assert.equal(await prisma.session.count({ where: { userId: u.id } }), 0);
   });
   await test('forged / expired / blocked sessions are rejected', async () => {
     const u = await mkUser();

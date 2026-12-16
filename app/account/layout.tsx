@@ -17,19 +17,19 @@ const NAV = [
 
 /** Everything under /account needs a signed-in customer. The server APIs enforce it too; this only decides what to show. */
 export default function AccountLayout({ children }: { children: React.ReactNode }) {
-  const { user, ready, logout } = useAuth();
+  const { user, ready, signingOut, logout } = useAuth();
   const pathname = usePathname() || '/account';
   const router = useRouter();
 
   useEffect(() => {
-    if (ready && !user) router.replace(loginUrl(pathname));
-  }, [ready, user, pathname, router]);
+    if (ready && !user && !signingOut) router.replace(loginUrl(pathname));
+  }, [ready, user, signingOut, pathname, router]);
 
   if (!ready || !user) {
     return (
       <main className="min-h-screen bg-[#F8F8F6] pt-32 flex items-start justify-center font-mono text-xs uppercase text-neutral-500">
         <span className="flex items-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> {ready ? 'Redirecting to sign in...' : 'Loading your account...'}
+          <Loader2 className="w-4 h-4 animate-spin" /> {signingOut ? 'Signing out...' : ready ? 'Redirecting to sign in...' : 'Loading your account...'}
         </span>
       </main>
     );
@@ -66,10 +66,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
             })}
             <button
               type="button"
-              onClick={async () => {
-                await logout();
-                router.replace('/');
-              }}
+              onClick={() => logout(false, '/')}
               className="flex items-center gap-2 px-3 py-2.5 text-xs font-mono uppercase font-bold whitespace-nowrap border border-black/10 bg-white hover:border-black text-neutral-600 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign out

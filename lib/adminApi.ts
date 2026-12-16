@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyAdminToken } from './adminAuth';
+import { verifyAdminSession } from './adminAuth';
 import { clientIp, rateLimit } from './rateLimit';
 
 const NO_STORE = { 'Cache-Control': 'no-store' } as const;
@@ -9,7 +9,7 @@ export const fail = (error: string, status = 400) => NextResponse.json({ error }
 
 /** Returns a 401/429 response when the caller is not a logged-in admin (or is hammering the API), otherwise null. */
 export async function adminGate(req: Request): Promise<NextResponse | null> {
-  if (!verifyAdminToken(req)) return fail('Unauthorized', 401);
+  if (!(await verifyAdminSession(req))) return fail('Unauthorized', 401);
   if (!(await rateLimit(`admin-api:${clientIp(req.headers)}`, 600, 60_000))) return fail('Too many requests. Slow down for a minute.', 429);
   return null;
 }

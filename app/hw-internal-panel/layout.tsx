@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { ADMIN_COOKIE, verifyAdminCookieValue } from '@/lib/adminAuth';
+import { adminCookieName, verifyAdminCookieSession } from '@/lib/adminAuth';
 import { getAdminBasePath } from '@/lib/adminRoute';
 import { AdminBaseProvider } from '@/components/admin/AdminBaseContext';
 
@@ -33,7 +33,7 @@ export default async function AdminLayout({
   const hdrs = await headers();
   const subpath = hdrs.get('x-hw-admin-subpath') || '';
   const jar = await cookies();
-  const authed = verifyAdminCookieValue(jar.get(ADMIN_COOKIE)?.value);
+  const authed = await verifyAdminCookieSession(jar.get(adminCookieName())?.value);
 
   // Direct access to any nested admin route while logged out redirects cleanly to the concealed login root (no loop).
   if (subpath !== '' && !authed) {

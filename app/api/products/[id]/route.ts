@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { adminGate } from '@/lib/adminApi';
+import { adminGate, ipOf } from '@/lib/adminApi';
 import { normalizeSizes, productUpdateSchema } from '@/lib/productSchema';
 import { audit } from '@/lib/audit';
 
@@ -47,7 +47,7 @@ export async function PUT(
         ...(body.returnable !== undefined && { returnable: Boolean(body.returnable) }),
       },
     });
-    await audit('admin', 'product.update', 'Product', id, { fields: Object.keys(body) });
+    await audit('admin', 'product.update', 'Product', id, { fields: Object.keys(body) }, ipOf(req));
 
     return NextResponse.json({ product: updatedProduct }, { status: 200 });
   } catch (error: unknown) {
@@ -73,7 +73,7 @@ export async function DELETE(
     await prisma.product.delete({
       where: { id },
     });
-    await audit('admin', 'product.delete', 'Product', id);
+    await audit('admin', 'product.delete', 'Product', id, undefined, ipOf(req));
 
     return NextResponse.json(
       { message: 'Product deleted permanently from database.' },

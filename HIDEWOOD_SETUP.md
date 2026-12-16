@@ -47,7 +47,7 @@ Use HTTPS only. Login cookies are marked Secure in production and will not work 
 | Razorpay > Webhooks | `https://hidewood.in/api/webhook/razorpay` (or `.com`) | events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`, `refund.created`, `refund.failed`; copy the secret to `RAZORPAY_WEBHOOK_SECRET`. Ensure International Payments is enabled in Razorpay Dashboard for all supported `.com` currencies (`USD`, `EUR`, `GBP`, `AED`, `AUD`, `CAD`, `SGD`). |
 | Stripe > Webhooks (optional legacy) | `https://hidewood.com/api/webhook/stripe` | only needed if historical Stripe orders/refunds remain open; new `.com` checkouts use Razorpay. |
 | Shiprocket (tracking webhook, see Shiprocket Settings > API; ask their support if you cannot find it) | `https://hidewood.in/api/webhook/courier` | send the header `x-api-key` = `SHIPROCKET_WEBHOOK_TOKEN`. Gives live tracking, delivered / RTO updates. If it is missing, the scheduler still checks tracking, just more slowly. |
-| Scheduler | `GET https://hidewood.in/api/cron/maintenance` with header `Authorization: Bearer <CRON_SECRET>` | every 5-10 minutes. `vercel.json` already contains it (every 10 minutes). **On Vercel's Hobby plan cron jobs may run only once a day, and a more frequent schedule makes the deployment fail** (the Hobby plan is also meant for personal, non-commercial projects). A real store should use Vercel Pro; otherwise remove the `crons` block from `vercel.json` and call the URL every 5 minutes from cron-job.org or GitHub Actions. |
+| Scheduler | `GET https://hidewood.in/api/cron/maintenance` with header `Authorization: Bearer <CRON_SECRET>` | every 5-10 minutes. `vercel.json` sets a daily Hobby-compatible fallback (`0 3 * * *`), and `.github/workflows/maintenance-cron.yml` triggers the endpoint every 10 minutes (`*/10 * * * *`) once `CRON_SECRET` and `HIDEWOOD_CRON_URL` are configured. **On Vercel's Hobby plan, cron jobs inside `vercel.json` may run only once a day (and more frequent schedules fail deployment; Hobby is also for personal, non-commercial projects).** A real store should use Vercel Pro (or keep the external workflow / `cron-job.org` pinger). |
 
 What the scheduler does: cancels unpaid orders after the 36-minute stock hold (and gives the stock and coupon back), recovers payments whose webhook was lost,
 sends and retries e-mails, checks courier tracking when a webhook was missed, refreshes exchange rates, deletes expired login codes and sessions.
@@ -71,7 +71,9 @@ Browse and filter, pick a size (sold-out sizes are disabled, "only 2 left" is sh
 (Razorpay) or Cash on Delivery (phone confirmed by SMS code), apply a coupon, see a GST invoice, track the parcel, cancel before packing, request a return after delivery,
 and get an e-mail at each step. The same payment can never be taken twice and an order can never be placed for a price or quantity the server did not calculate itself.
 
-## 8. What you can do in the admin (`/admin`)
+## 8. What you can do in the private admin console (`<ADMIN_ROUTE_PATH>`)
+
+> Note: Public `/admin` and direct `/hw-internal-panel` routes are permanently disabled (`HTTP 404`). Set the server-only `ADMIN_ROUTE_PATH` environment variable and open `https://hidewood.in/<ADMIN_ROUTE_PATH>`.
 
 Orders (pack, ship through Shiprocket, print label/invoice, cancel, refund, notes), Returns (approve / reject / refund), Coupons, Inventory (stock per size), Customers (including COD blocking), Inbox (contact messages, corporate enquiries, early-access sign-ups), System (health check).
 

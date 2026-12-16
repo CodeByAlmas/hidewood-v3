@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 
 export interface AuthUser {
   id: string;
@@ -18,17 +19,22 @@ interface AuthCtx {
   user: AuthUser | null;
   /** false until the first answer from /api/auth/me arrived (so pages do not flash "logged out") */
   ready: boolean;
+  /** true while an explicit sign-out is navigating away from /account so layout guard does not hijack redirect to /login */
+  signingOut: boolean;
   /** Cloudflare Turnstile site key, or null when the CAPTCHA is not switched on */
   captchaSiteKey: string | null;
   refresh: () => Promise<AuthUser | null>;
-  logout: (everywhere?: boolean) => Promise<void>;
+  logout: (everywhere?: boolean, redirectTo?: string) => Promise<void>;
 }
 
 const Ctx = createContext<AuthCtx | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname() || '/';
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [captchaSiteKey, setCaptchaSiteKey] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<AuthUser | null> => {
@@ -51,16 +57,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refresh();
   }, [refresh]);
 
-  // Logged in / out in another tab? Pick it up when this tab becomes visible again.
+  // Logged in / out in another tab or restored via back/forward cache? Re-check /api/auth/me immediately.
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) refresh();
+    };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [refresh]);
 
-  const logout = useCallback(async (everywhere = false) => {
+  useEffect(() => {
+    if (!pathname.startsWith('/account')) setSigningOut(false);
+  }, [pathname]);
+
+  const logout = useCallback(async (everywhere = false, redirectTo?: string) => {
+    setSigningOut(true);
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -72,9 +90,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* the cookie is cleared server-side on the next successful call; the UI still signs out */
     }
     setUser(null);
-  }, []);
+    if (redirectTo) {
+      router.replace(redirectTo);
+      router.refresh();
+    } else {
+      setSigningOut(false);
+    }
+  }, [router]);
 
-  const value = useMemo(() => ({ user, ready, captchaSiteKey, refresh, logout }), [user, ready, captchaSiteKey, refresh, logout]);
+  const value = useMemo(() => ({ user, ready, signingOut, captchaSiteKey, refresh, logout }), [user, ready, signingOut, captchaSiteKey, refresh, logout]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

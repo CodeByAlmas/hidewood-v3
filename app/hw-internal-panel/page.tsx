@@ -231,6 +231,8 @@ export default function MasterAdminPage() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newSubCategoryInput, setNewSubCategoryInput] = useState('');
   const [targetCategoryForSub, setTargetCategoryForSub] = useState('Full-Grain Belts');
+  const [categoryFeedback, setCategoryFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState<string | null>(null);
 
   // Currencies
   const [globalCurrencies, setGlobalCurrencies] = useState({
@@ -975,22 +977,28 @@ export default function MasterAdminPage() {
     e.preventDefault();
     const cleanCat = newCategoryName.trim();
     if (!cleanCat || categorySubMap[cleanCat]) return;
+    setCategoryFeedback(null);
 
     try {
-      await fetch('/api/categories', {
+      const res = await fetch('/api/categories', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ action: 'ADD_CATEGORY', category: cleanCat }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCategoryFeedback({ ok: false, msg: data?.error || 'Failed to add category.' });
+        return;
+      }
+      await fetchLiveCategories();
+      window.dispatchEvent(new Event('hidewood_categories_updated'));
+      setNewCategoryName('');
+      setCategoryFeedback({ ok: true, msg: `Category "${cleanCat}" created.` });
+      triggerSaveToast(`Category "${cleanCat}" Synced to Cloud DB`);
     } catch (err) {
       console.error(err);
+      setCategoryFeedback({ ok: false, msg: 'Network error while creating category.' });
     }
-
-    const updated = { ...categorySubMap, [cleanCat]: ['General'] };
-    setCategorySubMap(updated);
-    window.dispatchEvent(new Event('hidewood_categories_updated'));
-    setNewCategoryName('');
-    triggerSaveToast(`Category "${cleanCat}" Synced to Cloud DB`);
   };
 
   const handleAddSubCategory = async (e: React.FormEvent) => {
@@ -1000,9 +1008,10 @@ export default function MasterAdminPage() {
 
     const existingSubs = categorySubMap[targetCategoryForSub] || [];
     if (existingSubs.includes(cleanSub)) return;
+    setCategoryFeedback(null);
 
     try {
-      await fetch('/api/categories', {
+      const res = await fetch('/api/categories', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({
@@ -1011,23 +1020,26 @@ export default function MasterAdminPage() {
           subCategory: cleanSub,
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCategoryFeedback({ ok: false, msg: data?.error || 'Failed to add sub-category.' });
+        return;
+      }
+      await fetchLiveCategories();
+      window.dispatchEvent(new Event('hidewood_categories_updated'));
+      setNewSubCategoryInput('');
+      setCategoryFeedback({ ok: true, msg: `Sub-category "${cleanSub}" attached to ${targetCategoryForSub}.` });
+      triggerSaveToast(`Sub-category Synced to Cloud DB under ${targetCategoryForSub}`);
     } catch (err) {
       console.error(err);
+      setCategoryFeedback({ ok: false, msg: 'Network error while adding sub-category.' });
     }
-
-    const updated = {
-      ...categorySubMap,
-      [targetCategoryForSub]: [...existingSubs, cleanSub],
-    };
-    setCategorySubMap(updated);
-    window.dispatchEvent(new Event('hidewood_categories_updated'));
-    setNewSubCategoryInput('');
-    triggerSaveToast(`Sub-category Synced to Cloud DB under ${targetCategoryForSub}`);
   };
 
   const handleDeleteSubCategory = async (category: string, sub: string) => {
+    setCategoryFeedback(null);
     try {
-      await fetch('/api/categories', {
+      const res = await fetch('/api/categories', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({
@@ -1036,23 +1048,71 @@ export default function MasterAdminPage() {
           subCategory: sub,
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCategoryFeedback({ ok: false, msg: data?.error || 'Failed to delete sub-category.' });
+        return;
+      }
+      await fetchLiveCategories();
+      window.dispatchEvent(new Event('hidewood_categories_updated'));
+      setCategoryFeedback({ ok: true, msg: `Removed sub-category "${sub}" from ${category}.` });
+      triggerSaveToast(`Permanently Deleted "${sub}" From Cloud DB`);
     } catch (err) {
       console.error(err);
+      setCategoryFeedback({ ok: false, msg: 'Network error while deleting sub-category.' });
+    }
+  };
+
+  const handleDeleteCategory = async (category: string) => {
+    const depProducts = products.filter(
+      (p) => p.category.trim().toLowerCase() === category.trim().toLowerCase()
+    ).length;
+    const subsCount = (categorySubMap[category] || []).length;
+    if (depProducts > 0) {
+      setCategoryFeedback({
+        ok: false,
+        msg: `Cannot delete "${category}" because ${depProducts} product(s) still belong to it.`,
+      });
+      return;
+    }
+    if (subsCount > 0) {
+      setCategoryFeedback({
+        ok: false,
+        msg: `Cannot delete "${category}" while ${subsCount} sub-category item(s) exist. Remove sub-categories first.`,
+      });
+      return;
+    }
+    if (!window.confirm(`Permanently delete master category "${category}"? This action cannot be undone.`)) {
+      return;
     }
 
-    const currentSubs = categorySubMap[category] || [];
-    const filteredSubs = currentSubs.filter(
-      (s) => s.trim().toLowerCase() !== sub.trim().toLowerCase()
-    );
-
-    const updated = {
-      ...categorySubMap,
-      [category]: filteredSubs,
-    };
-
-    setCategorySubMap(updated);
-    window.dispatchEvent(new Event('hidewood_categories_updated'));
-    triggerSaveToast(`Permanently Deleted "${sub}" From Cloud DB`);
+    setCategoryFeedback(null);
+    setDeletingCategory(category);
+    try {
+      const res = await fetch('/api/categories', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ action: 'DELETE_CATEGORY', category }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCategoryFeedback({ ok: false, msg: data?.error || `Failed to delete "${category}".` });
+        return;
+      }
+      await fetchLiveCategories();
+      if (targetCategoryForSub === category) {
+        const nextFirst = Object.keys(categorySubMap).find((c) => c !== category) || '';
+        setTargetCategoryForSub(nextFirst);
+      }
+      window.dispatchEvent(new Event('hidewood_categories_updated'));
+      setCategoryFeedback({ ok: true, msg: `Category "${category}" deleted.` });
+      triggerSaveToast(`Deleted Category "${category}" From Cloud DB`);
+    } catch (err) {
+      console.error(err);
+      setCategoryFeedback({ ok: false, msg: 'Network error while deleting category.' });
+    } finally {
+      setDeletingCategory(null);
+    }
   };
 
   const toggleTiltedHomeReview = (id: string) => {
@@ -1646,30 +1706,83 @@ export default function MasterAdminPage() {
             </div>
 
             <div className="mt-8 space-y-4">
+              {categoryFeedback && (
+                <div
+                  role={categoryFeedback.ok ? 'status' : 'alert'}
+                  className={`p-3 border text-xs flex items-center justify-between gap-2 ${
+                    categoryFeedback.ok
+                      ? 'bg-emerald-950/70 border-emerald-700/60 text-emerald-200'
+                      : 'bg-red-950/70 border-red-700/60 text-red-200'
+                  }`}
+                >
+                  <span>{categoryFeedback.msg}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFeedback(null)}
+                    aria-label="Dismiss category notice"
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               <h4 className="text-xs uppercase font-bold text-neutral-400">Current Catalog Architecture:</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {Object.entries(categorySubMap).map(([cat, subs]) => (
-                  <div key={cat} className="p-3 bg-[#121212] border border-white/10">
-                    <div className="font-bold text-white uppercase text-xs pb-2 mb-2 border-b border-white/10 flex items-center justify-between">
-                      <span>{cat}</span>
-                      <span className="text-[10px] text-neutral-500 font-normal">{subs.length} sub-items</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {subs.map((sub) => (
-                        <span key={sub} className="inline-flex items-center gap-1.5 px-2 py-1 bg-white/5 border border-white/10 text-[10px] text-neutral-300">
-                          <span>{sub}</span>
+                {Object.entries(categorySubMap).map(([cat, subs]) => {
+                  const depProducts = products.filter(
+                    (p) => p.category.trim().toLowerCase() === cat.trim().toLowerCase()
+                  ).length;
+                  const hasDeps = depProducts > 0 || subs.length > 0;
+                  return (
+                    <div key={cat} className="p-3 bg-[#121212] border border-white/10">
+                      <div className="font-bold text-white uppercase text-xs pb-2 mb-2 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                        <span className="break-words">{cat}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] text-neutral-500 font-normal">
+                            {depProducts > 0 ? `${depProducts} prod · ` : ''}
+                            {subs.length} sub-items
+                          </span>
                           <button
                             type="button"
-                            onClick={() => handleDeleteSubCategory(cat, sub)}
-                            className="hover:text-red-400 cursor-pointer"
+                            onClick={() => handleDeleteCategory(cat)}
+                            disabled={hasDeps || deletingCategory === cat}
+                            aria-label={`Delete category ${cat}`}
+                            title={
+                              depProducts > 0
+                                ? `Cannot delete: ${depProducts} product(s) assigned`
+                                : subs.length > 0
+                                  ? `Cannot delete: remove ${subs.length} sub-item(s) first`
+                                  : `Delete category ${cat}`
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-1 border text-[10px] uppercase font-bold transition-colors ${
+                              hasDeps || deletingCategory === cat
+                                ? 'border-white/10 text-neutral-600 cursor-not-allowed opacity-50'
+                                : 'border-red-500/40 text-red-300 hover:bg-red-950/60 hover:border-red-400 cursor-pointer'
+                            }`}
                           >
-                            <X className="w-2.5 h-2.5" />
+                            <Trash2 className="w-3 h-3" />
+                            <span>{deletingCategory === cat ? 'Deleting...' : 'Delete'}</span>
                           </button>
-                        </span>
-                      ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {subs.map((sub) => (
+                          <span key={sub} className="inline-flex items-center gap-1.5 px-2 py-1 bg-white/5 border border-white/10 text-[10px] text-neutral-300">
+                            <span>{sub}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSubCategory(cat, sub)}
+                              aria-label={`Delete sub-category ${sub} from ${cat}`}
+                              className="hover:text-red-400 cursor-pointer"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </section>

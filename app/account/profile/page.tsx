@@ -52,8 +52,7 @@ export default function ProfilePage() {
     setDelError('');
     try {
       await api('/api/account/delete', { body: { confirm: 'DELETE' } });
-      await refresh();
-      router.replace('/');
+      await logout(false, '/');
     } catch (err) {
       setDelError((err as Error).message);
     } finally {
@@ -107,10 +106,7 @@ export default function ProfilePage() {
         <div className="pt-4 border-t border-black/10">
           <button
             type="button"
-            onClick={async () => {
-              await logout(true);
-              router.replace('/');
-            }}
+            onClick={() => logout(true, '/')}
             className="inline-flex items-center gap-2 text-xs font-mono underline cursor-pointer"
           >
             <LogOut className="w-4 h-4" /> Sign out of all devices

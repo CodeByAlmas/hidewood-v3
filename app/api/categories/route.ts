@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { adminGate } from '@/lib/adminApi';
+import { adminGate, ipOf } from '@/lib/adminApi';
+import { audit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
     }
     const { action, category: trimmedCategory, subCategory } = parsed.data;
     const trimmedSub = (subCategory || '').trim();
+    const ip = ipOf(req);
 
     if (action === 'ADD_CATEGORY') {
       const created = await prisma.categoryTaxonomy.upsert({
@@ -73,6 +75,7 @@ export async function POST(req: NextRequest) {
         update: {},
         create: { name: trimmedCategory, subCategories: [] },
       });
+      await audit('admin', 'category.create', 'CategoryTaxonomy', created.id, { category: created.name }, ip);
       return NextResponse.json({ success: true, item: created }, { status: 200 });
     }
 
@@ -86,9 +89,10 @@ export async function POST(req: NextRequest) {
       });
 
       if (!existing) {
-        await prisma.categoryTaxonomy.create({
+        const created = await prisma.categoryTaxonomy.create({
           data: { name: trimmedCategory, subCategories: [trimmedSub] },
         });
+        await audit('admin', 'category.sub.create', 'CategoryTaxonomy', created.id, { category: trimmedCategory, subCategory: trimmedSub }, ip);
       } else {
         const currentSubs = existing.subCategories || [];
         const exists = currentSubs.some((s: string) => s.trim().toLowerCase() === trimmedSub.toLowerCase());
@@ -98,6 +102,7 @@ export async function POST(req: NextRequest) {
             where: { name: trimmedCategory },
             data: { subCategories: [...currentSubs, trimmedSub] },
           });
+          await audit('admin', 'category.sub.create', 'CategoryTaxonomy', existing.id, { category: trimmedCategory, subCategory: trimmedSub }, ip);
         }
       }
 
@@ -126,13 +131,40 @@ export async function POST(req: NextRequest) {
         where: { name: trimmedCategory },
         data: { subCategories: filtered },
       });
+      await audit('admin', 'category.sub.delete', 'CategoryTaxonomy', existing.id, { category: trimmedCategory, subCategory: trimmedSub }, ip);
 
       return NextResponse.json({ success: true, remaining: filtered }, { status: 200 });
     }
 
-    await prisma.categoryTaxonomy.deleteMany({
-      where: { name: trimmedCategory },
+    const existing = await prisma.categoryTaxonomy.findFirst({
+      where: { name: { equals: trimmedCategory, mode: 'insensitive' } },
     });
+    if (!existing) {
+      return NextResponse.json({ error: `Category "${trimmedCategory}" not found in database.` }, { status: 404 });
+    }
+
+    const productCount = await prisma.product.count({
+      where: { category: { equals: existing.name, mode: 'insensitive' } },
+    });
+    if (productCount > 0) {
+      return NextResponse.json(
+        { error: `Cannot delete "${existing.name}" because ${productCount} product(s) still belong to it.` },
+        { status: 409 }
+      );
+    }
+
+    const subCount = (existing.subCategories || []).length;
+    if (subCount > 0) {
+      return NextResponse.json(
+        { error: `Cannot delete "${existing.name}" while ${subCount} sub-category item(s) exist. Remove sub-categories first.` },
+        { status: 409 }
+      );
+    }
+
+    await prisma.categoryTaxonomy.delete({
+      where: { id: existing.id },
+    });
+    await audit('admin', 'category.delete', 'CategoryTaxonomy', existing.id, { category: existing.name }, ip);
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     console.error('Save category error:', error);

@@ -26,13 +26,16 @@ const M = {
   login: '@/app/api/admin/login/route',
   verify: '@/app/api/admin/verify/route',
   logout: '@/app/api/admin/logout/route',
+  categories: '@/app/api/categories/route',
+  combos: '@/app/api/combos/route',
+  upload: '@/app/api/upload/route',
   acctInvoice: '@/app/api/account/invoices/[id]/route',
   acctReturn: '@/app/api/account/orders/[id]/return/route',
   cron: '@/app/api/cron/maintenance/route',
   me: '@/app/api/auth/me/route',
 };
 
-type Opts = { q?: Record<string, string>; body?: unknown; id?: string; admin?: boolean; headers?: Record<string, string>; token?: string; ip?: string; host?: string };
+type Opts = { q?: Record<string, string>; body?: unknown; id?: string; admin?: boolean; headers?: Record<string, string>; token?: string; ip?: string | null; host?: string };
 async function api(mod: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', o: Opts = {}) {
   const m = await H(mod);
   const qs = o.q ? '?' + new URLSearchParams(o.q).toString() : '';
@@ -829,6 +832,173 @@ async function main() {
     await prisma.rateLimit.updateMany({ where: { key: `admin-api:${ip}` }, data: { count: 600 } });
     assert.equal((await api(M.orders, 'GET', { ip })).status, 429);
     assert.equal((await api(M.orders, 'GET', { ip: randomIp() })).status, 200, 'other networks are unaffected');
+  });
+
+  section('Categories, AuditLog coverage & cookie hardening (Option A regressions)');
+  await test('master category delete succeeds when eligible, blocks when products or sub-categories exist, and audits every mutation', async () => {
+    const catName = `QA Cat ${rid()}`;
+    const subName = `QA Sub ${rid()}`;
+    const ip = randomIp();
+
+    const addCat = await api(M.categories, 'POST', { ip, body: { action: 'ADD_CATEGORY', category: catName } });
+    assert.equal(addCat.status, 200);
+    const catId = addCat.body.item.id as string;
+    const addAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'category.create', entityId: catId }, orderBy: { createdAt: 'desc' } });
+    assert.equal(addAudit.ip, ip);
+
+    const addSub = await api(M.categories, 'POST', { ip, body: { action: 'ADD_SUB', category: catName, subCategory: subName } });
+    assert.equal(addSub.status, 200);
+    assert.equal(await prisma.auditLog.count({ where: { action: 'category.sub.create', entityId: catId } }), 1);
+
+    // Block deletion while sub-categories remain
+    const blockedSub = await api(M.categories, 'POST', { ip, body: { action: 'DELETE_CATEGORY', category: catName } });
+    assert.equal(blockedSub.status, 409);
+    assert.ok(await prisma.categoryTaxonomy.findUnique({ where: { id: catId } }));
+
+    // Delete sub-category -> logged
+    const delSub = await api(M.categories, 'POST', { ip, body: { action: 'DELETE_SUB', category: catName, subCategory: subName } });
+    assert.equal(delSub.status, 200);
+    assert.equal(await prisma.auditLog.count({ where: { action: 'category.sub.delete', entityId: catId } }), 1);
+
+    // Block deletion while dependent product references category
+    const depProd = await prisma.product.create({
+      data: { slug: `dep-${rid()}`, name: 'Dep Belt', category: catName, price: 1500, images: ['/belt-macro.png'], sizes: ['Free Size'], description: 'd', spec: 's' },
+    });
+    const blockedProd = await api(M.categories, 'POST', { ip, body: { action: 'DELETE_CATEGORY', category: catName } });
+    assert.equal(blockedProd.status, 409);
+    assert.ok(await prisma.categoryTaxonomy.findUnique({ where: { id: catId } }));
+
+    // Remove dependent product, then delete eligible master category cleanly (with unavailable IP test)
+    await prisma.product.delete({ where: { id: depProd.id } });
+    const delCat = await api(M.categories, 'POST', { ip: null, body: { action: 'DELETE_CATEGORY', category: catName } });
+    assert.equal(delCat.status, 200);
+    assert.equal(await prisma.categoryTaxonomy.findUnique({ where: { id: catId } }), null);
+    const delAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'category.delete', entityId: catId }, orderBy: { createdAt: 'desc' } });
+    assert.equal(delAudit.ip, null, 'unavailable IP must be stored safely as null');
+    assert.equal((await api(M.categories, 'POST', { ip, body: { action: 'DELETE_CATEGORY', category: catName } })).status, 404);
+  });
+
+  await test('product CRUD, order note, and Cloudinary upload emit AuditLog with client IP and no secret/PII leakage', async () => {
+    const ip = randomIp();
+    const created = await api(M.products, 'POST', {
+      ip,
+      body: { name: `Audit Belt ${rid()}`, category: 'Belts', price: 2499, sizes: ['32'], stockBySize: { '32': 3 } },
+    });
+    assert.equal(created.status, 201);
+    const prodId = created.body.product.id as string;
+    const cAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'product.create', entityId: prodId } });
+    assert.equal(cAudit.ip, ip);
+
+    const updated = await api(M.product, 'PUT', { id: prodId, ip, body: { price: 2599 } });
+    assert.equal(updated.status, 200);
+    const uAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'product.update', entityId: prodId } });
+    assert.equal(uAudit.ip, ip);
+
+    const deleted = await api(M.product, 'DELETE', { id: prodId, ip: null });
+    assert.equal(deleted.status, 200);
+    const dAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'product.delete', entityId: prodId } });
+    assert.equal(dAudit.ip, null);
+
+    // Order note audit without raw note text or customer PII
+    const { o } = await paidIn();
+    const secretNote = `VIP_CUSTOMER_PHONE_9999999999_${rid()}`;
+    const noteRes = await act(o.id, { action: 'note', note: secretNote });
+    assert.equal(noteRes.status, 200);
+    const noteAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'order.note', entityId: o.id }, orderBy: { createdAt: 'desc' } });
+    assert.ok(noteAudit.ip);
+    const noteMeta = JSON.stringify(noteAudit.meta || {});
+    assert.equal(noteMeta.includes(secretNote), false, 'raw note content must not be exposed in AuditLog');
+    assert.equal(noteMeta.includes(o.customerEmail), false, 'customer email must not be exposed in AuditLog');
+    assert.equal((noteAudit.meta as any).noteLength, secretNote.length);
+
+    // Upload audit (mocked Cloudinary uploader)
+    const { v2: cloudinary } = await import('cloudinary');
+    const origUpload = cloudinary.uploader.upload;
+    const pubId = `hidewood-catalog/qa-${rid()}`;
+    (cloudinary.uploader as any).upload = async () => ({
+      public_id: pubId,
+      format: 'png',
+      bytes: 1234,
+      secure_url: `https://res.cloudinary.com/demo/image/upload/${pubId}.png`,
+    });
+    try {
+      const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      const badUp = await api(M.upload, 'POST', { admin: false, ip, body: { image: tinyPng } });
+      assert.equal(badUp.status, 401);
+      const up = await api(M.upload, 'POST', { ip, body: { image: tinyPng } });
+      assert.equal(up.status, 200);
+      const upAudit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'media.upload', entityId: pubId } });
+      assert.equal(upAudit.ip, ip);
+      const upMeta = JSON.stringify(upAudit.meta || {});
+      assert.equal(upMeta.includes('base64'), false);
+      assert.equal(upMeta.includes('res.cloudinary.com'), false);
+    } finally {
+      (cloudinary.uploader as any).upload = origUpload;
+    }
+  });
+
+  await test('admin logout revokes active session pre-expiry and __Host-hw_admin rejects legacy hw_admin in production', async () => {
+    const { revokeAdminToken, verifyAdminCookieSession, verifyAdminToken } = await import('@/lib/adminAuth');
+
+    // 1. Logout pre-expiry server-side revocation
+    const ip = randomIp();
+    const login = await api(M.login, 'POST', { admin: false, ip, body: { passkey: process.env.ADMIN_PASSWORD } });
+    assert.equal(login.status, 200);
+    const tok = /hw_admin=([^;]+)/.exec(login.res.headers.get('set-cookie') || '')![1];
+    const cookieHdr = { cookie: `hw_admin=${tok}` };
+    assert.equal((await api(M.verify, 'GET', { admin: false, headers: cookieHdr })).status, 200);
+
+    const out = await api(M.logout, 'POST', { admin: false, ip, headers: cookieHdr });
+    assert.equal(out.status, 200);
+    assert.match(out.res.headers.get('set-cookie') || '', /Max-Age=0/i);
+    assert.equal(await verifyAdminCookieSession(tok), false);
+    assert.equal((await api(M.verify, 'GET', { admin: false, headers: cookieHdr })).status, 401);
+    assert.equal((await api(M.orders, 'GET', { admin: false, headers: cookieHdr })).status, 401);
+    assert.equal((await api(M.combos, 'GET', { admin: false, q: { all: '1' }, headers: cookieHdr })).status, 401);
+    const pubAfterRevoke = await api(M.products, 'GET', { admin: false, headers: cookieHdr });
+    assert.equal('stockCount' in pubAfterRevoke.body.products[0], false, 'revoked cookie must not reveal stockCount');
+
+    // 2. Direct pre-expiry revocation
+    const directTok = adminToken();
+    assert.equal(await verifyAdminCookieSession(directTok), true);
+    assert.equal(await revokeAdminToken(directTok), true);
+    assert.equal(await verifyAdminCookieSession(directTok), false);
+    assert.equal((await api(M.verify, 'GET', { admin: false, headers: { cookie: `hw_admin=${encodeURIComponent(directTok)}` } })).status, 401);
+
+    // 3. Production HTTPS __Host-hw_admin enforcement & old hw_admin rejection
+    const envObj = process.env as Record<string, string | undefined>;
+    const prevNodeEnv = envObj.NODE_ENV;
+    envObj.NODE_ENV = 'production';
+    try {
+      const prodLogin = await api(M.login, 'POST', { admin: false, ip: randomIp(), body: { passkey: process.env.ADMIN_PASSWORD } });
+      assert.equal(prodLogin.status, 200);
+      const prodCookie = prodLogin.res.headers.get('set-cookie') || '';
+      assert.match(prodCookie, /__Host-hw_admin=/);
+      assert.match(prodCookie, /Secure/i);
+      assert.match(prodCookie, /HttpOnly/i);
+      assert.match(prodCookie, /SameSite=strict/i);
+      assert.match(prodCookie, /Path=\//i);
+      assert.equal(/Domain=/i.test(prodCookie), false, '__Host- cookie must never set Domain');
+
+      const prodTok = /__Host-hw_admin=([^;]+)/.exec(prodCookie)![1];
+      assert.equal((await api(M.verify, 'GET', { admin: false, headers: { cookie: `__Host-hw_admin=${prodTok}` } })).status, 200);
+
+      // Legacy hw_admin with validly signed token must be REJECTED in production
+      const legacyReq = new Request('https://hidewood.in/api/admin/verify', { headers: { cookie: `hw_admin=${prodTok}` } });
+      assert.equal(verifyAdminToken(legacyReq), false);
+      assert.equal((await api(M.verify, 'GET', { admin: false, headers: { cookie: `hw_admin=${prodTok}` } })).status, 401);
+      assert.equal((await api(M.orders, 'GET', { admin: false, headers: { cookie: `hw_admin=${prodTok}` } })).status, 401);
+
+      const prodOut = await api(M.logout, 'POST', { admin: false, ip: randomIp(), headers: { cookie: `__Host-hw_admin=${prodTok}` } });
+      assert.equal(prodOut.status, 200);
+      const clearedHdr = prodOut.res.headers.get('set-cookie') || '';
+      assert.match(clearedHdr, /__Host-hw_admin=/);
+      assert.match(clearedHdr, /Max-Age=0/i);
+      assert.match(clearedHdr, /Secure/i);
+      assert.equal((await api(M.verify, 'GET', { admin: false, headers: { cookie: `__Host-hw_admin=${prodTok}` } })).status, 401);
+    } finally {
+      envObj.NODE_ENV = prevNodeEnv;
+    }
   });
 
   process.exit(summary() ? 1 : 0);

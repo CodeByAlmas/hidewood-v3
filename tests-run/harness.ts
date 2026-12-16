@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { createSession } from '@/lib/auth/session';
 import { getStripe } from '@/lib/gateways/stripe';
-import { createAdminSession } from '@/lib/adminAuth';
+import { adminCookieName, createAdminSession } from '@/lib/adminAuth';
 
 export { assert, prisma };
 export const HOST_IN = 'hidewood.in';
@@ -191,11 +191,16 @@ stripe.refunds.create = async (p: any, o: any) => {
 
 // ───────────── builders ─────────────
 export const adminToken = () => createAdminSession()!.value;
-export function request(path: string, o: { method?: string; host?: string; token?: string; admin?: boolean; body?: any; headers?: Record<string, string>; ip?: string } = {}) {
+export function request(path: string, o: { method?: string; host?: string; token?: string; admin?: boolean; body?: any; headers?: Record<string, string>; ip?: string | null } = {}) {
   const host = o.host || HOST_IN;
-  const headers: Record<string, string> = { host, 'x-forwarded-for': o.ip || randomIp(), 'content-type': 'application/json', ...(o.headers || {}) };
+  const headers: Record<string, string> = {
+    host,
+    ...(o.ip === null ? {} : { 'x-forwarded-for': o.ip || randomIp() }),
+    'content-type': 'application/json',
+    ...(o.headers || {}),
+  };
   if (o.token) headers.cookie = `hw_session=${o.token}`;
-  if (o.admin) headers.cookie = (headers.cookie ? headers.cookie + '; ' : '') + `hw_admin=${encodeURIComponent(adminToken())}`;
+  if (o.admin) headers.cookie = (headers.cookie ? headers.cookie + '; ' : '') + `${adminCookieName()}=${encodeURIComponent(adminToken())}`;
   const hasBody = o.body !== undefined;
   return new Request(`https://${host}${path}`, {
     method: o.method || (hasBody ? 'POST' : 'GET'),

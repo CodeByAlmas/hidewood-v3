@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { verifyAdminToken } from '@/lib/adminAuth';
-import { adminGate } from '@/lib/adminApi';
+import { verifyAdminSession } from '@/lib/adminAuth';
+import { adminGate, ipOf } from '@/lib/adminApi';
 import crypto from 'crypto';
 import { normalizeSizes, productInputSchema, stockRowsFor } from '@/lib/productSchema';
 import { loadAvailability } from '@/lib/stock';
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 //    exact stock levels are not exposed).
 export async function GET(req?: NextRequest) {
   try {
-    const isAdmin = req ? verifyAdminToken(req) : false;
+    const isAdmin = req ? await verifyAdminSession(req) : false;
     const products = await prisma.product.findMany({
       orderBy: { createdAt: 'desc' },
     });
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
         ...(perSize ? { stock: { create: stockPlan.rows } } : {}),
       },
     });
-    await audit('admin', 'product.create', 'Product', newProduct.id, { name: newProduct.name });
+    await audit('admin', 'product.create', 'Product', newProduct.id, { name: newProduct.name }, ipOf(req));
 
     return NextResponse.json({ product: newProduct }, { status: 201 });
   } catch (error: unknown) {
