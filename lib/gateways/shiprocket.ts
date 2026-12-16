@@ -77,7 +77,8 @@ export async function serviceability(deliveryPincode: string, cod: boolean, weig
 /** Boolean wrapper used by checkout: true / false, or null when we cannot tell (never blocks a sale on a Shiprocket outage). */
 export async function checkServiceability(deliveryPincode: string, cod: boolean, weightKg = 0.6) {
   const s = await serviceability(deliveryPincode, cod, weightKg);
-  return s ? s.serviceable : null;
+  if (!s) return null;
+  return cod ? s.cod : s.serviceable;
 }
 
 export interface ShipOrder {

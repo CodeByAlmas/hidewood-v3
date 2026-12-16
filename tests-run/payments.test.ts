@@ -227,6 +227,46 @@ async function main() {
     assert.equal((await call(m.GET as any, '/api/orders/verify', { ip: randomIp() })).status, 400);
   });
 
+  section('Phase B regressions: MED-02 replay status ordering & MED-03 PAYMENT_REVIEW captured amount refunds');
+  await test('MED-02: /api/payment/razorpay/verify returns REVIEW (not PAID) when replayed on a PAYMENT_REVIEW order', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 });
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    gatewayHas(rzpPayment(o, payId, { amount: Math.round(o.totalAmount * 100) - 200 }));
+    const first = await verify(o, payId);
+    assert.equal(first.body.status, 'REVIEW');
+    const replay = await verify(o, payId);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.status, 'REVIEW', 'replaying verify on PAYMENT_REVIEW must never say PAID');
+  });
+
+  await test('MED-03: PAYMENT_REVIEW refund uses actual captured payment amount and fails closed when gateway capture lookup fails', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 }); // totalAmount 1450 (145000 minor)
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    await rzpWebhook('payment.captured', { payment: { entity: rzpPayment(o, payId, { amount: 180000, currency: 'INR' }) } });
+    assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
+
+    const { createRefund } = await import('@/lib/refunds');
+    world.rzpDown = true;
+    const failLookup = await createRefund({ orderId: o.id, reason: 'Overpaid review', initiatedBy: 'ADMIN' });
+    assert.equal(failLookup.ok, false);
+    world.rzpDown = false;
+
+    world.rzpPaymentById[payId] = { id: payId, order_id: o.gatewayOrderId, status: 'captured', captured: true, amount: 180000, currency: 'INR' };
+    const over = await createRefund({ orderId: o.id, amountMinor: 190000, reason: 'Too high', initiatedBy: 'ADMIN' });
+    assert.equal(over.ok, false);
+
+    const exact = await createRefund({ orderId: o.id, reason: 'Full overpaid capture refund', initiatedBy: 'ADMIN' });
+    assert.equal(exact.ok, true, JSON.stringify(exact));
+    assert.equal(world.rzpRefunds.find((r) => r.payment_id === payId)?.amount, 180000);
+    const end = await fresh(o.id);
+    assert.equal(end.status, 'REFUNDED');
+    assert.equal(end.refundNeeded, false);
+  });
+
   process.exit(summary() ? 1 : 0);
 }
 main().catch((e) => {

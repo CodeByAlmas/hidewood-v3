@@ -23,8 +23,8 @@ async function nextNumber(tx: Tx, kind: keyof typeof PREFIX, when: Date) {
 }
 
 /** Issues the tax invoice (domestic) or export invoice when an order is shipped. Idempotent. */
-export async function issueInvoice(orderId: string) {
-  return prisma.$transaction(async (tx) => {
+export async function issueInvoice(orderId: string, externalTx?: Tx) {
+  const run = async (tx: Tx) => {
     const existing = await tx.invoice.findUnique({ where: { dedupeKey: `inv:${orderId}` } });
     if (existing) return existing;
     const o = await tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
@@ -41,7 +41,8 @@ export async function issueInvoice(orderId: string) {
     return tx.invoice.create({
       data: { orderId, kind, number: n.number, fy: n.fy, seq: n.seq, dedupeKey: `inv:${orderId}`, issuedAt: now, data: data as unknown as Prisma.InputJsonValue },
     });
-  });
+  };
+  return externalTx ? run(externalTx) : prisma.$transaction(run);
 }
 
 /** Issues a credit note for a processed refund, if an invoice exists for the order. Idempotent. */

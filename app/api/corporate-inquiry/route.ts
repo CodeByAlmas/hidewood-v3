@@ -41,14 +41,6 @@ export async function POST(req: NextRequest) {
 
     await alertAdmin('New corporate gifting enquiry', [`${name} (${companyName}) <${email}>`, `Phone: ${phone}`, `Quantity: ${quantity} | Budget: ${budget}`, notes || ''].filter(Boolean), `inquiry:${inquiry.id}`, '/inbox').catch(() => {});
 
-    // Register the lead as a customer ONLY if this email is new - an existing customer's data is never overwritten
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (!existing) {
-      await prisma.user
-        .create({ data: { email, name: `${name} (${companyName})`, phone } })
-        .catch(() => {});
-    }
-
     return NextResponse.json({ success: true, inquiryId: inquiry.id }, { status: 201 });
   } catch (e) {
     console.error('Corporate inquiry error:', e);

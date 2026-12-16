@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
+import { z } from 'zod';
 import { adminGate, ipOf } from '@/lib/adminApi';
 import { audit } from '@/lib/audit';
 
@@ -11,16 +12,21 @@ cloudinary.config({
 
 export const dynamic = 'force-dynamic';
 
+const uploadSchema = z.object({
+  image: z.string().min(1, 'No valid image provided'),
+});
+
 export async function POST(req: NextRequest) {
   try {
     const g = await adminGate(req);
     if (g) return g;
 
-    const { image } = await req.json();
-
-    if (!image || typeof image !== 'string') {
-      return NextResponse.json({ error: 'No valid image provided' }, { status: 400 });
+    const raw = await req.json().catch(() => null);
+    const parsed = uploadSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid upload payload.' }, { status: 400 });
     }
+    const { image } = parsed.data;
 
     // Security check: restrict to standard base64 image payload & approx 8MB limit
     const match = /^data:image\/(png|jpe?g|webp|gif);base64,/.exec(image);

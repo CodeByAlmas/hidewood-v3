@@ -43,15 +43,18 @@ export const world = {
   rzpOrders: {} as Record<string, any>,
   rzpPayments: {} as Record<string, any[]>, // razorpay order id -> payments the gateway "has"
   rzpPaymentById: {} as Record<string, any>, // razorpay payment id -> payment (GET /v1/payments/:id)
-  rzpRefunds: [] as { id: string; payment_id: string; amount: number; key?: string }[],
+  rzpRefunds: [] as { id: string; payment_id: string; amount: number; status?: string; key?: string; notes?: Record<string, string>; created_at?: number }[],
   rzpDown: false,
   rzpRefundFail: false,
+  rzpRefundTimeout: false,
+  rzpRefundListFail: false,
   srFail: null as string | null, // 'awb' | 'create' | 'pickup' ...
   srOrders: 0,
   srCancels: [] as number[],
   srServiceable: true,
   srCod: true,
   stripeSessions: {} as Record<string, any>,
+  stripePaymentIntents: {} as Record<string, any>,
   stripeRefunds: [] as any[],
   stripeCreateFail: false,
   lastStripeDiscount: 0,
@@ -64,12 +67,15 @@ export function resetWorld() {
   world.rzpRefunds = [];
   world.rzpDown = false;
   world.rzpRefundFail = false;
+  world.rzpRefundTimeout = false;
+  world.rzpRefundListFail = false;
   world.srFail = null;
   world.srOrders = 0;
   world.srCancels = [];
   world.srServiceable = true;
   world.srCod = true;
   world.stripeSessions = {};
+  world.stripePaymentIntents = {};
   world.stripeRefunds = [];
   world.stripeCreateFail = false;
   world.lastStripeDiscount = 0;
@@ -110,12 +116,35 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     const rf = u.pathname.match(/^\/v1\/payments\/([^/]+)\/refund$/);
     if (rf && method === 'POST') {
       if (world.rzpRefundFail) return jres({ error: { description: 'refund rejected' } }, 400);
+      const pid = decodeURIComponent(rf[1]);
       const key = headers['x-refund-idempotency'];
       const dup = key ? world.rzpRefunds.find((r) => r.key === key) : undefined;
-      if (dup) return jres({ id: dup.id, payment_id: dup.payment_id, amount: dup.amount, status: 'processed' });
-      const r = { id: 'rfnd_' + rid(), payment_id: decodeURIComponent(rf[1]), amount: body.amount, key };
+      if (dup) {
+        if (world.rzpRefundTimeout) return jres({ error: { description: 'gateway response timed out' } }, 504);
+        return jres({ id: dup.id, payment_id: dup.payment_id, amount: dup.amount, status: dup.status || 'processed', notes: dup.notes });
+      }
+      const r = {
+        id: 'rfnd_' + rid(),
+        payment_id: pid,
+        amount: body.amount,
+        status: 'processed',
+        key,
+        notes: body.notes,
+        created_at: Math.floor(Date.now() / 1000),
+      };
       world.rzpRefunds.push(r);
-      return jres({ id: r.id, payment_id: r.payment_id, amount: r.amount, status: 'processed' });
+      if (world.rzpRefundTimeout) return jres({ error: { description: 'gateway response timed out' } }, 504);
+      return jres({ id: r.id, payment_id: r.payment_id, amount: r.amount, status: r.status, notes: r.notes });
+    }
+    const rfl = u.pathname.match(/^\/v1\/payments\/([^/]+)\/refunds$/);
+    if (rfl && method === 'GET') {
+      if (world.rzpRefundListFail) return jres({ error: { description: 'gateway unavailable' } }, 503);
+      const pid = decodeURIComponent(rfl[1]);
+      return jres({
+        items: world.rzpRefunds
+          .filter((r) => r.payment_id === pid)
+          .map((r) => ({ id: r.id, payment_id: r.payment_id, amount: r.amount, status: r.status || 'processed', notes: r.notes, created_at: r.created_at })),
+      });
     }
     const pm = u.pathname.match(/^\/v1\/payments\/([^/]+)$/);
     if (pm && method === 'GET') {
@@ -183,10 +212,15 @@ stripe.coupons.create = async (p: any) => {
 stripe.refunds.create = async (p: any, o: any) => {
   const dup = o?.idempotencyKey ? world.stripeRefunds.find((r) => r._key === o.idempotencyKey) : undefined;
   if (dup) return dup;
-  const r = { id: 're_' + rid(), payment_intent: p.payment_intent, amount: p.amount, status: 'succeeded', _key: o?.idempotencyKey };
+  const r = { id: 're_' + rid(), payment_intent: p.payment_intent, amount: p.amount, status: 'succeeded', metadata: p.metadata, created: Math.floor(Date.now() / 1000), _key: o?.idempotencyKey };
   world.stripeRefunds.push(r);
   return r;
 };
+stripe.refunds.list = async (p: any) => ({
+  data: world.stripeRefunds.filter((r) => !p?.payment_intent || r.payment_intent === p.payment_intent),
+});
+if (!stripe.paymentIntents) stripe.paymentIntents = {};
+stripe.paymentIntents.retrieve = async (id: string) => world.stripePaymentIntents[id];
 (world as any).lastStripeDiscount = 0;
 
 // ───────────── builders ─────────────

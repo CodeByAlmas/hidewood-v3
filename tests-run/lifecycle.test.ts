@@ -1,4 +1,4 @@
-import { test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, addrUS, placeInOrder, placeComOrder, placeLegacyStripeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request, checkout, type TUser } from './harness';
+import { test, section, summary, assert, prisma, mkUser, mkProduct, item, addrIN, addrUS, placeInOrder, placeComOrder, placeLegacyStripeComOrder, rzpPay, rzpWebhook, stripePay, stripeWebhook, world, resetWorld, calls, sent, stockOf, fresh, HOST_COM, HOST_IN, rid, call, request, checkout, type TUser } from './harness';
 import { shipOrder, manualShip, applyTrackingUpdate } from '@/lib/shipping';
 import { createRefund } from '@/lib/refunds';
 import { cancelOrder } from '@/lib/orders';
@@ -482,6 +482,148 @@ async function main() {
     await assert.rejects(() => requestReturn({ userId: stranger.id, orderId: d2.o.id, items: [{ orderItemId: d2.o.items[0].id, quantity: 1 }], reason: 'Other' }), /not found/i);
     const d3 = await deliveredOrder({ price: 500, qty: 1, returnable: false });
     await assert.rejects(() => requestReturn({ userId: d3.user.id, orderId: d3.o.id, items: [{ orderItemId: d3.o.items[0].id, quantity: 1 }], reason: 'Other' }), /cannot be returned/i);
+  });
+
+  section('Phase B regressions: HIGH-01 refund timeout/replay, HIGH-02 cancel atomicity, MED-04/05/08');
+  await test('HIGH-01: gateway timeout on refund reconciles without double refund; uncertain lookup fails closed; delayed webhook & concurrent retry stay exact', async () => {
+    // 1. Gateway creates refund then HTTP times out -> FAILED locally with gatewayRefundId=null
+    const { o: o1 } = await paidIn({ price: 1000 }); // total 1450
+    world.rzpRefundTimeout = true;
+    const f1 = await createRefund({ orderId: o1.id, reason: 'Timeout test', initiatedBy: 'ADMIN' });
+    assert.equal(f1.ok, false);
+    assert.equal(world.rzpRefunds.length, 1);
+    let s1 = await fresh(o1.id);
+    assert.equal(s1.refunds[0].status, 'FAILED');
+    assert.equal(s1.refunds[0].gatewayRefundId, null);
+
+    // 2. If gateway refund list is unreachable while retrying, fail closed (NO second refund)
+    world.rzpRefundTimeout = false;
+    world.rzpRefundListFail = true;
+    const fBlocked = await createRefund({ orderId: o1.id, reason: 'Uncertain retry', initiatedBy: 'ADMIN' });
+    assert.equal(fBlocked.ok, false);
+    assert.equal(world.rzpRefunds.length, 1);
+    world.rzpRefundListFail = false;
+
+    // 3. Reconciling retry attaches existing rfnd_ and finalizes without creating a second gateway refund
+    const rec = await createRefund({ orderId: o1.id, reason: 'Safe retry', initiatedBy: 'ADMIN' });
+    assert.equal(rec.ok, true, JSON.stringify(rec));
+    assert.equal(world.rzpRefunds.length, 1, 'must NOT create a duplicate gateway refund');
+    s1 = await fresh(o1.id);
+    assert.equal(s1.status, 'REFUNDED');
+    assert.equal(s1.refundedAmount, 1450);
+
+    // 4. Delayed refund.processed webhook after timeout + duplicate webhook replay never double-count
+    resetWorld();
+    const { o: o2 } = await paidIn({ price: 1000 });
+    world.rzpRefundTimeout = true;
+    await createRefund({ orderId: o2.id, amountMinor: 50000, reason: 'Partial timeout', initiatedBy: 'ADMIN' });
+    world.rzpRefundTimeout = false;
+    const delayed = world.rzpRefunds[0];
+    const wh1 = await rzpWebhook('refund.processed', { refund: { entity: { id: delayed.id, payment_id: o2.paymentId, amount: 50000, status: 'processed' } } });
+    assert.equal(wh1.status, 200);
+    await rzpWebhook('refund.processed', { refund: { entity: { id: delayed.id, payment_id: o2.paymentId, amount: 50000, status: 'processed' } } });
+    assert.equal((await fresh(o2.id)).refundedAmount, 500);
+
+    // 5. Concurrent retries on an unresolved FAILED refund only trigger one gateway action
+    resetWorld();
+    const { o: o3 } = await paidIn({ price: 800 });
+    world.rzpRefundFail = true;
+    await createRefund({ orderId: o3.id, reason: 'fail first', initiatedBy: 'ADMIN' });
+    world.rzpRefundFail = false;
+    const [c1, c2] = await Promise.all([
+      createRefund({ orderId: o3.id, reason: 'retry A', initiatedBy: 'ADMIN' }),
+      createRefund({ orderId: o3.id, reason: 'retry B', initiatedBy: 'ADMIN' }),
+    ]);
+    assert.equal(c1.ok && c2.ok, true);
+    assert.equal(world.rzpRefunds.length, 1);
+    assert.equal((await fresh(o3.id)).refundedAmount, o3.totalAmount);
+  });
+
+  await test('HIGH-02: paid order cancel sets refundNeeded atomically so failed/skipped refunds appear in NEEDS_ATTENTION and recover cleanly', async () => {
+    const { user, p, o } = await paidIn({ price: 1200 });
+    world.rzpRefundFail = true;
+    const res = await cancelOrder(o.id, { by: 'CUSTOMER', reason: 'Changed mind', ownerId: user.id });
+    assert.equal(res.ok, true);
+    assert.equal(res.refunded, false);
+
+    let s = await fresh(o.id);
+    assert.equal(s.status, 'CANCELLED');
+    assert.equal(s.refundNeeded, true, 'refundNeeded must be set atomically inside cancellation transaction');
+    assert.equal(await stockOf(p.id), 50);
+
+    const { GET: adminOrdersGet } = await import('@/app/api/admin/orders/route');
+    const att1 = await call(adminOrdersGet as any, `/api/admin/orders?q=${encodeURIComponent(user.email)}&attention=1`, { admin: true });
+    assert.equal(att1.body.total, 1, 'failed cancel refund must surface in NEEDS_ATTENTION');
+
+    // Concurrent second cancel fails safely without mutating stock
+    const dupCancel = await cancelOrder(o.id, { by: 'ADMIN', reason: 'dup' });
+    assert.equal(dupCancel.ok, false);
+    assert.equal(await stockOf(p.id), 50);
+
+    // Simulated post-tx crash (CANCELLED + refundNeeded=true + 0 Refund rows) also recovers cleanly via createRefund
+    await prisma.refund.deleteMany({ where: { orderId: o.id } });
+    const attCrash = await call(adminOrdersGet as any, `/api/admin/orders?q=${encodeURIComponent(user.email)}&attention=1`, { admin: true });
+    assert.equal(attCrash.body.total, 1, 'stranded cancel with zero Refund rows still surfaces via refundNeeded=true');
+
+    world.rzpRefundFail = false;
+    const rec = await createRefund({ orderId: o.id, reason: 'Admin retry', initiatedBy: 'ADMIN' });
+    assert.equal(rec.ok, true);
+    s = await fresh(o.id);
+    assert.equal(s.status, 'REFUNDED');
+    assert.equal(s.refundNeeded, false);
+    const attDone = await call(adminOrdersGet as any, `/api/admin/orders?q=${encodeURIComponent(user.email)}&attention=1`, { admin: true });
+    assert.equal(attDone.body.total, 0);
+  });
+
+  await test('MED-04 & MED-05: unpaid COD RTO cannot create MANUAL_DUE refund; direct RTO_DELIVERED transitions RTO, increments codFailures, and restocks once', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 900, pool: 4 });
+    const { r } = await codIn(user, p);
+    await shipOrder(r.body.orderId);
+    const s = await fresh(r.body.orderId);
+
+    // Jump straight from CRAFTING/IN_TRANSIT to RTO DELIVERED without intermediate RTO INITIATED
+    await courierHook(track(s, 'IN TRANSIT', '2026-11-22 10:00:00'));
+    await courierHook(track(s, 'RTO DELIVERED', '2026-11-26 12:00:00'));
+    await courierHook(track(s, 'RTO DELIVERED', '2026-11-26 12:00:00')); // idempotent replay
+    const afterRto = await fresh(s.id);
+    assert.equal(afterRto.status, 'RTO');
+    assert.equal(afterRto.paidAt, null);
+    assert.equal(await stockOf(p.id), 4);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).codFailures, 1);
+
+    // MED-04: Unpaid COD RTO must be refused for MANUAL_DUE refund
+    const badRefund = await createRefund({ orderId: s.id, reason: 'No cash collected', initiatedBy: 'ADMIN' });
+    assert.equal(badRefund.ok, false);
+    const { GET: adminOrderGet } = await import('@/app/api/admin/orders/[id]/route');
+    const detail = await call(adminOrderGet as any, `/api/admin/orders/${s.id}`, { admin: true }, { params: Promise.resolve({ id: s.id }) });
+    assert.equal(detail.body.actions.refund, false);
+  });
+
+  await test('MED-08: lock token prevents stale lock override, manualShip creates atomic invoice, and issue-invoice recovers missing invoices', async () => {
+    // 1. Atomic invoice in manualShip + idempotent issue-invoice action
+    const { o: oCom } = await paidCom({ priceUsd: 50 });
+    const m = await manualShip(oCom.id, { courier: 'DHL', awb: 'AWB-MED08-' + rid() });
+    assert.equal(m.ok, true);
+    assert.equal((await fresh(oCom.id)).invoices.length, 1);
+
+    // 2. Recovery action when an IN_TRANSIT order lacks an invoice
+    const { o: oIn } = await paidIn({ price: 950 });
+    await prisma.order.update({ where: { id: oIn.id }, data: { status: 'IN_TRANSIT', awb: 'MANUAL123', courier: 'BlueDart' } });
+    const { GET: adminOrderGet, POST: adminOrderPost } = await import('@/app/api/admin/orders/[id]/route');
+    const dBefore = await call(adminOrderGet as any, `/api/admin/orders/${oIn.id}`, { admin: true }, { params: Promise.resolve({ id: oIn.id }) });
+    assert.equal(dBefore.body.missingInvoice, true);
+    const recInv = await call(adminOrderPost as any, `/api/admin/orders/${oIn.id}`, { admin: true, body: { action: 'issue-invoice' } }, { params: Promise.resolve({ id: oIn.id }) });
+    assert.equal(recInv.status, 200);
+    assert.equal((await fresh(oIn.id)).invoices.length, 1);
+
+    // 3. Stale lock timestamp expired + new active worker lock is never cleared on cleanup
+    const { o: oLock } = await paidIn({ price: 850 });
+    const newerLock = `LOCK:${Date.now()}:active99`;
+    await prisma.order.update({ where: { id: oLock.id }, data: { status: 'CRAFTING', shiprocketStatus: newerLock } });
+    const blocked = await shipOrder(oLock.id);
+    assert.equal(blocked.ok, false);
+    assert.equal((await fresh(oLock.id)).shiprocketStatus, newerLock, 'rejected worker must never clear another active lock');
   });
 
   process.exit(summary() ? 1 : 0);

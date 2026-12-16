@@ -126,6 +126,7 @@ async function main() {
     const email = `corp-${rid()}@test.dev`;
     const r = await post(M.corporate, { companyName: 'Acme Ltd', name: 'Priya S', email, phone: '9876543210', quantity: 50, budget: '5 lakh' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(await prisma.user.findUnique({ where: { email } }), null, 'MED-11: corporate enquiry must NOT create an unverified User row');
     await flush();
     assert.ok(mail('owner@hidewood.in').some((m: any) => m.subject.includes('corporate gifting') && m.text.includes('Acme Ltd')), 'owner alert missing');
   });

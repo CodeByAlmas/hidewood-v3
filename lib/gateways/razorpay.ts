@@ -71,6 +71,8 @@ export interface RazorpayRefund {
   payment_id: string;
   amount: number;
   status: string; // pending | processed | failed
+  notes?: Record<string, string>;
+  created_at?: number;
 }
 
 /** Refunds a captured payment. Omit amountMinor for a full refund. The idempotency key makes a retried call safe. */
@@ -78,8 +80,16 @@ export const refundRazorpayPayment = (paymentId: string, amountMinor?: number, i
   rzp<RazorpayRefund>(`/payments/${encodeURIComponent(paymentId)}/refund`, {
     method: 'POST',
     headers: idempotencyKey ? { 'X-Refund-Idempotency': idempotencyKey } : undefined,
-    body: JSON.stringify({ ...(amountMinor ? { amount: amountMinor } : {}), speed: 'normal' }),
+    body: JSON.stringify({
+      ...(amountMinor ? { amount: amountMinor } : {}),
+      speed: 'normal',
+      ...(idempotencyKey ? { notes: { refundKey: idempotencyKey } } : {}),
+    }),
   });
+
+/** Lists refunds recorded on a captured payment (used to reconcile timed-out refund attempts before retrying). */
+export const fetchRazorpayPaymentRefunds = (paymentId: string) =>
+  rzp<{ items: RazorpayRefund[] }>(`/payments/${encodeURIComponent(paymentId)}/refunds`);
 
 /** All payments made against one Razorpay order (used to recover an order whose webhook never arrived). */
 export const fetchRazorpayOrderPayments = (razorpayOrderId: string) =>

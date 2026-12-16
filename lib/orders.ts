@@ -52,8 +52,13 @@ export async function markOrderPaid(p: {
 
     const revivable = o.status === 'CANCELLED' && !o.paidAt && o.cancelReason === 'PAYMENT_EXPIRED';
     if (o.status !== 'PENDING' && !revivable) {
-      if (o.paymentId === p.paymentId) return { result: 'ALREADY_PAID' };
       if (o.status === 'PAYMENT_REVIEW') return { result: 'REVIEW' };
+      if (o.paymentId === p.paymentId) {
+        if ((o.status === 'CANCELLED' || o.status === 'REFUNDED') && o.cancelReason === 'PAYMENT_EXPIRED') {
+          return { result: 'LATE_REFUNDED' };
+        }
+        return { result: 'ALREADY_PAID' };
+      }
       const why = o.paidAt
         ? `Duplicate payment ${p.paymentId} for an order that is already paid`
         : `Payment ${p.paymentId} arrived for an order the customer had cancelled`;
@@ -89,7 +94,10 @@ export async function markOrderPaid(p: {
         await addEvent(tx, o.id, 'LATE_PAYMENT', 'Payment arrived after the session expired - refunding', { visible: false });
         return { result: 'LATE_REFUNDED', refundOrder: why };
       }
-      await reclaimCoupon(tx, o.id);
+      const couponNote = await reclaimCoupon(tx, o.id);
+      if (couponNote && !couponNote.reclaimed) {
+        await addEvent(tx, o.id, 'COUPON_LIMIT_EXCEEDED', `Late payment revived after coupon ${couponNote.code} hit its limit`, { visible: false });
+      }
     }
 
     await tx.order.update({
@@ -154,13 +162,19 @@ export async function cancelOrder(
             : `An order that is ${ord.status} cannot be cancelled.`,
       } as const;
     }
+    const refundDue = ord.paymentMethod === 'ONLINE' && !!ord.paidAt && ord.status !== 'PAYMENT_REVIEW' && ord.status !== 'PENDING';
     await tx.order.update({
       where: { id: ord.id },
-      data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: o.code || o.reason.slice(0, 200), expiresAt: null },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: new Date(),
+        cancelReason: o.code || o.reason.slice(0, 200),
+        expiresAt: null,
+        ...(refundDue ? { refundNeeded: true } : {}),
+      },
     });
     await releaseOrderResources(tx, ord);
     await addEvent(tx, ord.id, 'CANCELLED', o.by === 'CUSTOMER' ? 'Order cancelled by you' : 'Order cancelled', { detail: o.reason.slice(0, 200), dedupeKey: 'cancelled' });
-    const refundDue = ord.paymentMethod === 'ONLINE' && !!ord.paidAt && ord.status !== 'PAYMENT_REVIEW' && ord.status !== 'PENDING';
     return { ok: true, refundDue, order: ord } as const;
   });
   if (!out.ok) return out;

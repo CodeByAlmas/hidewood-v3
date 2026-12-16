@@ -42,6 +42,7 @@ export interface Quote {
   shippingMinor: number;
   codFeeMinor: number;
   totalMinor: number;
+  totalWeightGrams: number;
 }
 
 interface QuoteInput {
@@ -106,6 +107,7 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
   const quoteLines: QuoteLine[] = [];
   let subtotalMinor = 0;
   let subtotalUsdMinor = 0;
+  let totalWeightGrams = 0;
 
   for (const l of lines) {
     const p = products.find((x) => x.id === l.productKey || x.slug === l.productKey);
@@ -148,6 +150,7 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
     }
 
     subtotalMinor += unitMinor * l.quantity;
+    totalWeightGrams += (p.weightGrams ?? 600) * l.quantity;
     quoteLines.push({
       productId: p.id,
       name: p.name,
@@ -222,6 +225,7 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
     shippingMinor,
     codFeeMinor,
     totalMinor,
+    totalWeightGrams: Math.max(100, totalWeightGrams),
   };
 }
 

@@ -9,6 +9,7 @@ import { cancelShipment, manualShip, shipOrder, applyTrackingUpdate } from '@/li
 import { createRefund } from '@/lib/refunds';
 import { acceptReviewedPayment, addAdminNote, markManualRefundPaid } from '@/lib/adminOps';
 import { toMinor } from '@/lib/orderCore';
+import { issueInvoice } from '@/lib/invoice';
 import { shiprocketConfigured } from '@/lib/gateways/shiprocket';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('note'), note: z.string().trim().min(1).max(500) }),
   z.object({ action: z.literal('mark-delivered') }),
   z.object({ action: z.literal('mark-rto') }),
+  z.object({ action: z.literal('issue-invoice') }),
 ]);
 
 const SHIPPABLE = ['PAID', 'COD_PLACED', 'CRAFTING'];
@@ -54,7 +56,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const committed = o.refunds.filter((r) => r.status !== 'FAILED' && !r.idempotencyKey.startsWith('stray:')).reduce((s, r) => s + toMinor(r.amount), 0);
   const refundableMinor = Math.max(0, toMinor(o.totalAmount) - committed);
-  const refundOk = refundableMinor > 0 && ((o.paymentMethod === 'ONLINE' && !!o.paymentId) || (o.paymentMethod === 'COD' && ['DELIVERED', 'RTO'].includes(o.status)));
+  const refundOk = refundableMinor > 0 && ((o.paymentMethod === 'ONLINE' && !!o.paymentId) || (o.paymentMethod === 'COD' && Boolean(o.paidAt)));
+  const hasOrderInvoice = o.invoices.some((inv) => inv.kind === 'TAX_INVOICE' || inv.kind === 'EXPORT_INVOICE');
 
   return ok({
     order: { ...o, label: orderLabel(o.orderNumber), items: undefined, events: undefined, refunds: undefined, returns: undefined, invoices: undefined, user: undefined },
@@ -65,6 +68,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     invoices: o.invoices,
     customer: o.user,
     refundableMinor,
+    missingInvoice: ['CRAFTING', 'IN_TRANSIT', 'DELIVERED'].includes(o.status) && !hasOrderInvoice,
     shiprocket: shiprocketConfigured(),
     actions: {
       ship: o.region === 'IN' && SHIPPABLE.includes(o.status) && !o.awb,
@@ -136,6 +140,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const res = await applyTrackingUpdate({ orderRef: label, status: a.action === 'mark-delivered' ? 'Delivered' : 'RTO Initiated' });
         await audit('admin', `order.${a.action}`, 'Order', id, { label, result: res }, ip);
         return res === 'APPLIED' ? ok({ ok: true }) : fail('Could not update this order.', 409);
+      }
+      case 'issue-invoice': {
+        if (!['CRAFTING', 'IN_TRANSIT', 'DELIVERED'].includes(order.status)) {
+          return fail(`An invoice cannot be issued for an order that is ${order.status}.`, 409);
+        }
+        const inv = await issueInvoice(id);
+        await audit('admin', 'order.issue-invoice', 'Order', id, { label, invoiceNumber: inv.number }, ip);
+        return ok({ ok: true, invoice: { id: inv.id, number: inv.number, kind: inv.kind, issuedAt: inv.issuedAt } });
       }
     }
   } catch (e: any) {

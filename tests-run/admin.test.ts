@@ -1001,6 +1001,50 @@ async function main() {
     }
   });
 
+  section('Phase B regressions: MED-09 lock, MED-10 validation, MED-11 login rate limit');
+  await test('MED-11: failed admin login guesses from other IPs do not lock out legitimate admin IP; per-IP 5-attempt lockout still holds', async () => {
+    const attackerIp = randomIp();
+    for (let i = 0; i < 6; i++) {
+      const bad = await api(M.login, 'POST', { admin: false, ip: attackerIp, body: { passkey: 'wrong-passkey' } });
+      assert.equal(bad.status, i < 5 ? 401 : 429);
+    }
+    const cleanIp = randomIp();
+    const okLogin = await api(M.login, 'POST', { admin: false, ip: cleanIp, body: { passkey: process.env.ADMIN_PASSWORD } });
+    assert.equal(okLogin.status, 200, 'per-IP attacker activity must never lock out a fresh admin IP');
+  });
+
+  await test('MED-10: /api/upload handles malformed JSON with 400 and productSchema rejects javascript: image URIs', async () => {
+    const uploadMod = await H('@/app/api/upload/route');
+    const badJson = await call(uploadMod.POST, '/api/upload', { admin: true, body: '{bad-json' });
+    assert.equal(badJson.status, 400);
+    const emptyBody = await call(uploadMod.POST, '/api/upload', { admin: true, body: {} });
+    assert.equal(emptyBody.status, 400);
+
+    const badImg = await api(M.products, 'POST', {
+      body: { name: 'Bad Img Belt', category: 'Belts', price: 1500, coverPrimary: 'javascript:alert(1)' },
+    });
+    assert.equal(badImg.status, 400);
+    const badVarImg = await api(M.products, 'POST', {
+      body: {
+        name: 'Bad Var Belt',
+        category: 'Belts',
+        price: 1500,
+        colors: [{ name: 'Black', hex: '#000', sizes: ['32'], images: ['javascript:alert(1)'] }],
+      },
+    });
+    assert.equal(badVarImg.status, 400);
+  });
+
+  await test('MED-09: runMaintenance acquires lease lock preventing overlapping execution and releases cleanly', async () => {
+    const { runMaintenance } = await import('@/lib/maintenance');
+    const [r1, r2] = await Promise.all([runMaintenance(), runMaintenance()]);
+    const results = [r1, r2];
+    assert.equal(results.filter((r: any) => r.skipped === true).length, 1, JSON.stringify(results));
+    assert.equal(results.filter((r: any) => 'orders' in r).length, 1, JSON.stringify(results));
+    const lockLeft = await prisma.rateLimit.findUnique({ where: { key: 'lock:maintenance' } });
+    assert.equal(lockLeft, null, 'maintenance lock must be released in finally');
+  });
+
   process.exit(summary() ? 1 : 0);
 }
 main().catch((e) => {

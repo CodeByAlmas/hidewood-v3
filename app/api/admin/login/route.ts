@@ -13,9 +13,8 @@ export async function POST(req: NextRequest) {
   }
   const ip = clientIp(req.headers);
   const ipOk = await rateLimit(`admin-login:${ip}`, 5, 15 * 60_000);
-  const globalOk = await rateLimit('admin-login:global', 100, 15 * 60_000);
-  if (!ipOk || !globalOk) {
-    await audit('admin', 'admin.login.locked', 'AdminSession', undefined, { scope: ipOk ? 'global' : 'ip' }, ip);
+  if (!ipOk) {
+    await audit('admin', 'admin.login.locked', 'AdminSession', undefined, { scope: 'ip' }, ip);
     return NextResponse.json({ error: 'Too many attempts. Try again in 15 minutes.' }, { status: 429, headers: NO_STORE });
   }
   const { passkey } = (await req.json().catch(() => ({}))) as { passkey?: unknown };

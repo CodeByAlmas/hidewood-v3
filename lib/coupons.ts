@@ -70,12 +70,16 @@ export async function evaluateCoupon(
   return { couponId: c.id, code: c.code, discountMinor: discount };
 }
 
-/** Consumes one use. Atomic: the usage limit can never be exceeded, even by simultaneous checkouts. */
+/** Consumes one use. Atomic: active, date-window, and usage limits are enforced inside the transaction. */
 export async function redeemCoupon(tx: Tx, p: { couponId: string; orderId: string; userId: string | null; amountMinor: number }) {
   const claimed = await tx.$executeRaw`
     UPDATE "Coupon" SET "usedCount" = "usedCount" + 1, "updatedAt" = now()
-    WHERE id = ${p.couponId} AND active = true AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")`;
-  if (claimed === 0) throw new CouponError('This coupon has just been fully redeemed.');
+    WHERE id = ${p.couponId}
+      AND active = true
+      AND ("startsAt" IS NULL OR "startsAt" <= now())
+      AND ("expiresAt" IS NULL OR "expiresAt" >= now())
+      AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")`;
+  if (claimed === 0) throw new CouponError('This coupon is no longer active or has just been fully redeemed.');
   // Per-customer limit, re-checked INSIDE the transaction. The quote-time check can be raced by two tabs; the
   // customer's advisory lock (taken by placeOrder) makes this count see every earlier checkout of the same customer.
   if (p.userId) {
@@ -97,11 +101,33 @@ export async function releaseCoupon(tx: Tx, orderId: string) {
   }
 }
 
-/** Takes the use back (a cancelled order was revived because its payment arrived late). */
-export async function reclaimCoupon(tx: Tx, orderId: string) {
-  const r = await tx.couponRedemption.updateMany({ where: { orderId, releasedAt: { not: null } }, data: { releasedAt: null } });
-  if (r.count > 0) {
-    const red = await tx.couponRedemption.findUnique({ where: { orderId }, select: { couponId: true } });
-    if (red) await tx.$executeRaw`UPDATE "Coupon" SET "usedCount" = "usedCount" + 1, "updatedAt" = now() WHERE id = ${red.couponId}`;
+/** Takes the use back on late revival ONLY if global usageLimit and perUserLimit are still respected. */
+export async function reclaimCoupon(tx: Tx, orderId: string): Promise<{ reclaimed: boolean; code?: string } | null> {
+  const red = await tx.couponRedemption.findUnique({
+    where: { orderId },
+    include: { coupon: { select: { id: true, code: true, perUserLimit: true } } },
+  });
+  if (!red || !red.releasedAt) return null;
+
+  if (red.userId && red.coupon.perUserLimit > 0) {
+    const activeForUser = await tx.couponRedemption.count({
+      where: { couponId: red.couponId, userId: red.userId, releasedAt: null },
+    });
+    if (activeForUser >= red.coupon.perUserLimit) {
+      return { reclaimed: false, code: red.coupon.code };
+    }
   }
+
+  const bumped = await tx.$executeRaw`
+    UPDATE "Coupon" SET "usedCount" = "usedCount" + 1, "updatedAt" = now()
+    WHERE id = ${red.couponId} AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")`;
+  if (bumped === 0) {
+    return { reclaimed: false, code: red.coupon.code };
+  }
+
+  await tx.couponRedemption.updateMany({
+    where: { id: red.id, releasedAt: { not: null } },
+    data: { releasedAt: null },
+  });
+  return { reclaimed: true, code: red.coupon.code };
 }

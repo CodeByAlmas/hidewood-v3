@@ -151,6 +151,7 @@ export default function MasterAdminPage() {
   // Master Data
   const [products, setProducts] = useState<EditableProduct[]>([]);
   const [visibleProductCount, setVisibleProductCount] = useState(40);
+  const [visibleLeadCount, setVisibleLeadCount] = useState(40);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [categorySubMap, setCategorySubMap] = useState<Record<string, string[]>>(DEFAULT_CATEGORY_SUB_MAP);
   const [combos, setCombos] = useState<LeatherComboItem[]>([]);
@@ -552,6 +553,12 @@ export default function MasterAdminPage() {
     );
   }, [customerLeads, crmSearch]);
 
+  const csvCell = (val: unknown) => {
+    const raw = String(val ?? '');
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const handleExportCSV = () => {
     if (customerLeads.length === 0) {
       alert('No real customer orders available to export yet.');
@@ -560,23 +567,25 @@ export default function MasterAdminPage() {
 
     const headers = ['Buyer Name', 'Email Address', 'Phone Number', 'Total Orders', 'Lifetime Spend (INR)', 'City', 'Last Purchase Date'];
     const rows = customerLeads.map((l) => [
-      `"${l.name}"`,
-      `"${l.email}"`,
-      `"${l.phone}"`,
+      csvCell(l.name),
+      csvCell(l.email),
+      csvCell(l.phone),
       l.totalOrders,
       l.totalSpent,
-      `"${l.city}"`,
-      `"${l.lastOrderDate}"`,
+      csvCell(l.city),
+      csvCell(l.lastOrderDate),
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `hidewood_leads_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     triggerSaveToast('Customer CSV Exported');
   };
 
@@ -1539,14 +1548,14 @@ export default function MasterAdminPage() {
                     ))}
                   </tbody>
                 </table>
-                {visibleProductCount < products.length && (
+                {visibleLeadCount < filteredLeads.length && (
                   <div className="pt-4 flex justify-center">
                     <button
                       type="button"
-                      onClick={() => setVisibleProductCount((c) => c + 40)}
+                      onClick={() => setVisibleLeadCount((c) => c + 40)}
                       className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-mono uppercase text-neutral-300 cursor-pointer transition-colors"
                     >
-                      Show 40 More ({products.length - visibleProductCount} remaining)
+                      Show 40 More ({filteredLeads.length - visibleLeadCount} remaining)
                     </button>
                   </div>
                 )}
@@ -1849,7 +1858,7 @@ export default function MasterAdminPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {filteredLeads.map((lead, idx) => (
+                    {filteredLeads.slice(0, visibleLeadCount).map((lead, idx) => (
                       <tr key={idx} className="hover:bg-white/[0.02] transition-colors">
                         <td className="py-3">
                           <span className="font-bold text-white block uppercase">{lead.name}</span>
@@ -1888,14 +1897,14 @@ export default function MasterAdminPage() {
                     ))}
                   </tbody>
                 </table>
-                {visibleProductCount < products.length && (
+                {visibleLeadCount < filteredLeads.length && (
                   <div className="pt-4 flex justify-center">
                     <button
                       type="button"
-                      onClick={() => setVisibleProductCount((c) => c + 40)}
+                      onClick={() => setVisibleLeadCount((c) => c + 40)}
                       className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-mono uppercase text-neutral-300 cursor-pointer transition-colors"
                     >
-                      Show 40 More ({products.length - visibleProductCount} remaining)
+                      Show 40 More ({filteredLeads.length - visibleLeadCount} remaining)
                     </button>
                   </div>
                 )}
@@ -2009,8 +2018,8 @@ export default function MasterAdminPage() {
 
               <div className="p-4 border border-white/10 bg-white/[0.02]">
                 <div className="text-white font-bold uppercase mb-2">2. Global Storefront (.com)</div>
-                <p className="text-neutral-400 font-sans text-[11px] mb-4">
-                  Multi-currency checkout for worldwide clients with DHL Express international cargo rates.
+                <p className="text-neutral-400 font-sans text-[11px] mb-3">
+                  Read-only reference: live .com currency availability is enforced server-side across USD, EUR, GBP, AED, AUD, CAD, and SGD.
                 </p>
                 <div className="space-y-2">
                   {[
@@ -2019,16 +2028,15 @@ export default function MasterAdminPage() {
                     { label: 'British Pound (GBP £)', key: 'gbp' },
                     { label: 'UAE Dirham (AED)', key: 'aed' },
                   ].map((cur) => (
-                    <label key={cur.key} className="flex items-center justify-between p-2 bg-black border border-white/10 cursor-pointer">
+                    <label key={cur.key} className="flex items-center justify-between p-2 bg-black border border-white/10 opacity-70 cursor-not-allowed">
                       <span>{cur.label}</span>
                       <input
                         type="checkbox"
                         checked={(globalCurrencies as any)[cur.key]}
-                        onChange={(e) => {
-                          setGlobalCurrencies({ ...globalCurrencies, [cur.key]: e.target.checked });
-                          triggerSaveToast('Currency Updated');
-                        }}
-                        className="accent-red-600 w-4 h-4"
+                        disabled
+                        readOnly
+                        aria-disabled="true"
+                        className="accent-red-600 w-4 h-4 cursor-not-allowed"
                       />
                     </label>
                   ))}

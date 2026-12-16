@@ -90,9 +90,23 @@ export async function createStripeSession(i: StripeOrderInput) {
 /** Refund (full when amountMinor is omitted). The idempotency key makes a retried call safe. */
 export async function refundStripePayment(paymentIntentId: string, amountMinor?: number, idempotencyKey?: string) {
   return getStripe().refunds.create(
-    { payment_intent: paymentIntentId, ...(amountMinor ? { amount: amountMinor } : {}) },
+    {
+      payment_intent: paymentIntentId,
+      ...(amountMinor ? { amount: amountMinor } : {}),
+      ...(idempotencyKey ? { metadata: { refundKey: idempotencyKey } } : {}),
+    },
     idempotencyKey ? { idempotencyKey } : undefined
   );
+}
+
+/** Retrieves a PaymentIntent (used to check actual captured amount/currency on PAYMENT_REVIEW refunds). */
+export async function retrieveStripePaymentIntent(paymentIntentId: string) {
+  return getStripe().paymentIntents.retrieve(paymentIntentId);
+}
+
+/** Lists refunds created for a PaymentIntent (used to reconcile timed-out refund calls before retrying). */
+export async function listStripePaymentRefunds(paymentIntentId: string) {
+  return getStripe().refunds.list({ payment_intent: paymentIntentId, limit: 100 });
 }
 
 /** Looks a Checkout Session up again (used to recover an order whose webhook was missed). */

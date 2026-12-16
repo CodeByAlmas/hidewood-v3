@@ -493,6 +493,51 @@ async function main() {
     assert.equal(world.rzpOrders[o.gatewayOrderId!].currency, 'USD');
   });
 
+  section('Phase B regressions: MED-06 Shiprocket COD & weight, MED-07 coupon reclaim & tx dates');
+  await test('MED-06: COD checkout checks Serviceability.cod (rejects non-COD PINs) and passes calculated parcel weightKg', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1500, pool: 5, weightGrams: 1200 });
+    await prisma.verifiedPhone.create({ data: { userId: user.id, phone: '9876543210' } });
+
+    world.srServiceable = true;
+    world.srCod = false;
+    const codDenied = await checkout(user, { items: [item(p, 'Free Size', 2)], shippingDetails: addrIN(), paymentMethod: 'COD' });
+    assert.equal(codDenied.status, 400);
+    assert.equal(codDenied.body.code, 'COD_UNSERVICEABLE');
+    const srReq = calls.filter((c) => c.url.includes('/courier/serviceability')).slice(-1)[0];
+    assert.ok(srReq.url.includes('weight=2.4'), 'expected calculated parcel weight 2.4kg, got ' + srReq.url);
+
+    // Online checkout still works when serviceable=true & cod=false
+    const onlineOk = await checkout(user, { items: [item(p, 'Free Size', 2)], shippingDetails: addrIN(), paymentMethod: 'ONLINE' });
+    assert.equal(onlineOk.status, 200);
+  });
+
+  await test('MED-07: expired/unstarted coupon rejected inside redeemCoupon TX, and reclaimCoupon never exceeds usageLimit', async () => {
+    const p = await mkProduct({ price: 1000, pool: 5 });
+    const c = await prisma.coupon.create({ data: { code: 'LIM1' + rid().toUpperCase(), type: 'FIXED', fixedInr: 100, fixedUsd: 2, usageLimit: 1, perUserLimit: 2 } });
+
+    // Buyer 1 places order consuming the 1 slot, then expires (releases slot back to 0)
+    const slow = await placeInOrder(await mkUser(), p, 'Free Size', 1, { couponCode: c.code });
+    await prisma.order.update({ where: { id: slow.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
+    await expireStaleOrders();
+    assert.equal((await prisma.coupon.findUniqueOrThrow({ where: { id: c.id } })).usedCount, 0);
+
+    // Buyer 2 places order claiming the only slot (usedCount = 1)
+    await placeInOrder(await mkUser(), p, 'Free Size', 1, { couponCode: c.code });
+    assert.equal((await prisma.coupon.findUniqueOrThrow({ where: { id: c.id } })).usedCount, 1);
+
+    // Late payment arrives for slow order: payment settles, and usedCount stays capped at 1 (never 2!)
+    const hook = await rzpPay(slow, {}, 'pay_lim_rev_' + RUN);
+    assert.equal(hook.status, 200);
+    assert.equal((await prisma.coupon.findUniqueOrThrow({ where: { id: c.id } })).usedCount, 1);
+    assert.equal((await fresh(slow.id)).events.some((e) => e.type === 'COUPON_LIMIT_EXCEEDED'), true);
+
+    // redeemCoupon directly rejects expired coupon inside TX
+    const expC = await prisma.coupon.create({ data: { code: 'TXEXP' + rid().toUpperCase(), type: 'PERCENT', percent: 10, expiresAt: new Date(Date.now() - 60_000) } });
+    const { redeemCoupon } = await import('@/lib/coupons');
+    await assert.rejects(() => prisma.$transaction((tx) => redeemCoupon(tx, { couponId: expC.id, orderId: slow.id, userId: null, amountMinor: 100 })), /no longer active/i);
+  });
+
   process.exit(summary() ? 1 : 0);
 }
 function rzpPayEntity(o: { gatewayOrderId: string | null; totalAmount: number }) {

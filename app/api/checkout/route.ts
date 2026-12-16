@@ -91,21 +91,7 @@ export async function POST(req: Request) {
       return respondFor(existing);
     }
 
-    // ---- 3. Serviceability (India) ---------------------------------------------------------------
-    if (region === 'IN') {
-      const ok = await checkServiceability(shipping.pincode, paymentMethod === 'COD');
-      if (ok === false) {
-        return fail(
-          paymentMethod === 'COD'
-            ? 'Cash on Delivery is not available for this PIN code. Please pay online.'
-            : 'We cannot deliver to this PIN code yet.',
-          400,
-          { code: paymentMethod === 'COD' ? 'COD_UNSERVICEABLE' : 'UNSERVICEABLE' }
-        );
-      }
-    }
-
-    // ---- 4. Price everything on the server ---------------------------------------------------------
+    // ---- 3. Price everything on the server (validates catalog, stock, weight & coupons) --------------
     const quote = await buildQuote({
       items,
       region,
@@ -116,6 +102,21 @@ export async function POST(req: Request) {
       couponCode: parsed.data.couponCode,
       couponMode: 'strict',
     });
+
+    // ---- 4. Serviceability (India, using actual parcel weight + COD capability) --------------------
+    if (region === 'IN') {
+      const weightKg = Math.max(0.1, Number((quote.totalWeightGrams / 1000).toFixed(2)));
+      const ok = await checkServiceability(shipping.pincode, paymentMethod === 'COD', weightKg);
+      if (ok === false) {
+        return fail(
+          paymentMethod === 'COD'
+            ? 'Cash on Delivery is not available for this PIN code. Please pay online.'
+            : 'We cannot deliver to this PIN code yet.',
+          400,
+          { code: paymentMethod === 'COD' ? 'COD_UNSERVICEABLE' : 'UNSERVICEABLE' }
+        );
+      }
+    }
 
     // ---- 5. Create order + hold stock + consume coupon, atomically ---------------------------------
     const isCod = paymentMethod === 'COD';

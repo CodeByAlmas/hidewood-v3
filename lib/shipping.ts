@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { prisma } from './prisma';
 import { orderLabel } from './format';
 import { addEvent, lockOrder } from './orderCore';
@@ -21,17 +22,24 @@ const trackingLink = (awb: string) => `https://shiprocket.co/tracking/${encodeUR
 const LOCK = 'LOCK:';
 const LOCK_MS = 120_000;
 
+function lockTimestamp(status: string | null | undefined): number {
+  if (!status || !status.startsWith(LOCK)) return 0;
+  return Number(status.slice(LOCK.length).split(':')[0]);
+}
+
 export async function shipOrder(orderId: string): Promise<ShipResult> {
   if (!shiprocketConfigured()) return { ok: false, step: 'config', error: 'Shiprocket is not configured. Add the SHIPROCKET_* settings or use Manual shipment.' };
 
+  const lockToken = `${LOCK}${Date.now()}:${crypto.randomUUID().slice(0, 8)}`;
   const claimed = await prisma.$transaction(async (tx) => {
     const o = await lockOrder(tx, orderId);
     if (!o) return { error: 'Order not found.' } as const;
     if (o.region !== 'IN') return { error: 'International orders are shipped from the Shiprocket international panel - use "Manual shipment" and enter the courier + tracking number.' } as const;
     if (!['PAID', 'COD_PLACED', 'CRAFTING'].includes(o.status)) return { error: `An order that is ${o.status} cannot be shipped.` } as const;
-    const busy = typeof o.shiprocketStatus === 'string' && o.shiprocketStatus.startsWith(LOCK) && Date.now() - Number(o.shiprocketStatus.slice(LOCK.length)) < LOCK_MS;
+    const lockAt = lockTimestamp(o.shiprocketStatus);
+    const busy = typeof o.shiprocketStatus === 'string' && o.shiprocketStatus.startsWith(LOCK) && Number.isFinite(lockAt) && Date.now() - lockAt < LOCK_MS;
     if (busy) return { error: 'This order is already being booked with the courier. Wait a few seconds, then refresh.' } as const;
-    await tx.order.update({ where: { id: o.id }, data: { ...(o.status !== 'CRAFTING' ? { status: 'CRAFTING' } : {}), shiprocketStatus: LOCK + Date.now() } });
+    await tx.order.update({ where: { id: o.id }, data: { ...(o.status !== 'CRAFTING' ? { status: 'CRAFTING' } : {}), shiprocketStatus: lockToken } });
     if (o.status !== 'CRAFTING') await addEvent(tx, o.id, 'PACKING', 'We are preparing your order', { dedupeKey: 'packing' });
     return { order: o } as const;
   });
@@ -79,20 +87,25 @@ export async function shipOrder(orderId: string): Promise<ShipResult> {
 
     // 3. Pickup + label (best effort: the admin can retry these from the Shiprocket panel)
     let labelUrl: string | null = null;
-    await schedulePickup(o.shiprocketShipmentId!).catch((e) => console.error('pickup scheduling failed', e?.message));
+    let pickupOk = false;
+    await schedulePickup(o.shiprocketShipmentId!)
+      .then((res) => {
+        if (!res || res.pickup_status === 1 || res.Status === true) pickupOk = true;
+      })
+      .catch((e) => console.error('pickup scheduling failed', e?.message));
     labelUrl = await generateLabel(o.shiprocketShipmentId!).catch(() => null);
 
-    // 4. Invoice + e-mail
+    // 4. Invoice + e-mail (defer "shipped" mail to PICKED_UP webhook if pickup scheduling failed)
     await issueInvoice(o.id);
-    await notifyShipped(o.id);
+    if (pickupOk) await notifyShipped(o.id);
     return { ok: true, awb: o.awb, courier: o.courier, labelUrl };
   } catch (e: any) {
     console.error('shipOrder failed', orderId, e?.message);
     return { ok: false, step: 'shiprocket', error: String(e?.message || e) };
   } finally {
-    // release the booking lock (whatever happened), leaving a readable status behind
+    // Release only the exact booking lock we acquired so a slow hung request never unlocks a newer worker.
     await prisma.order
-      .updateMany({ where: { id: orderId, shiprocketStatus: { startsWith: LOCK } }, data: { shiprocketStatus: o.shiprocketOrderId ? 'NEW' : null } })
+      .updateMany({ where: { id: orderId, shiprocketStatus: lockToken }, data: { shiprocketStatus: o.shiprocketOrderId ? 'NEW' : null } })
       .catch(() => {});
   }
 }
@@ -116,10 +129,10 @@ export async function manualShip(orderId: string, d: { courier: string; awb: str
       },
     });
     await addEvent(tx, o.id, 'SHIPPED', `Shipped with ${d.courier}`, { detail: `Tracking number ${d.awb}`, dedupeKey: 'shipped' });
+    await issueInvoice(o.id, tx);
     return { ok: true } as const;
   });
   if (res.error) return { ok: false, error: res.error };
-  await issueInvoice(orderId);
   await notifyShipped(orderId);
   return { ok: true };
 }
@@ -187,10 +200,13 @@ export async function applyTrackingUpdate(u: {
     const key = `trk:${kind}:${label.toLowerCase()}`;
     const title = TITLES[kind] ?? label;
     const live = ['CRAFTING', 'PAID', 'COD_PLACED', 'IN_TRANSIT'].includes(o.status);
-    const fx: { notify?: 'DELIVERED'; alert?: string[] } = {};
+    const fx: { notify?: 'DELIVERED' | 'SHIPPED'; alert?: string[] } = {};
 
     if (kind === 'PICKED_UP' || kind === 'IN_TRANSIT' || kind === 'OUT_FOR_DELIVERY') {
-      if (live && o.status !== 'IN_TRANSIT') await tx.order.update({ where: { id: o.id }, data: { status: 'IN_TRANSIT', shippedAt: o.shippedAt ?? at, expiresAt: null } });
+      if (live && o.status !== 'IN_TRANSIT') {
+        await tx.order.update({ where: { id: o.id }, data: { status: 'IN_TRANSIT', shippedAt: o.shippedAt ?? at, expiresAt: null } });
+        fx.notify = 'SHIPPED';
+      }
       await addEvent(tx, o.id, kind, title, { visible: live, dedupeKey: key, at });
     } else if (kind === 'DELIVERED') {
       if (live) {
@@ -205,20 +221,27 @@ export async function applyTrackingUpdate(u: {
     } else if (kind === 'UNDELIVERED') {
       await addEvent(tx, o.id, kind, title, { visible: live, dedupeKey: key, at });
       if (live) fx.alert = [`Delivery attempt failed for ${orderLabel(o.orderNumber)} (${label}). Contact the customer.`];
-    } else if (kind === 'RTO_INITIATED') {
-      if (['IN_TRANSIT', 'CRAFTING'].includes(o.status)) {
+    } else if (kind === 'RTO_INITIATED' || kind === 'RTO_DELIVERED') {
+      const canEnterRto = ['IN_TRANSIT', 'CRAFTING'].includes(o.status);
+      if (canEnterRto) {
         await tx.order.update({ where: { id: o.id }, data: { status: 'RTO' } });
-        await addEvent(tx, o.id, 'RTO', title, { dedupeKey: 'rto', at });
+        await addEvent(tx, o.id, 'RTO', TITLES.RTO_INITIATED!, { dedupeKey: 'rto', at });
         if (o.paymentMethod === 'COD' && o.userId) {
           const u2 = await tx.user.update({ where: { id: o.userId }, data: { codFailures: { increment: 1 } }, select: { codFailures: true } });
           if (u2.codFailures >= config.codMaxFailures) await tx.user.update({ where: { id: o.userId }, data: { codBlocked: true } });
         }
-        fx.alert = [`${orderLabel(o.orderNumber)} is returning to origin (${o.paymentMethod}).${o.paymentMethod === 'ONLINE' ? ' Prepaid: decide about the refund.' : ' COD failure counted for the customer.'}`];
       }
-    } else if (kind === 'RTO_DELIVERED') {
-      await addEvent(tx, o.id, 'RTO_DELIVERED', title, { dedupeKey: 'rto-delivered', at });
-      if (o.status === 'RTO') await releaseOrderResources(tx, o); // goods are back: put them on the shelf
-      fx.alert = [`${orderLabel(o.orderNumber)} reached the warehouse again.${o.paymentMethod === 'ONLINE' ? ' Prepaid: issue the refund from Admin → Orders.' : ''}`];
+      if (kind === 'RTO_INITIATED') {
+        if (canEnterRto) {
+          fx.alert = [`${orderLabel(o.orderNumber)} is returning to origin (${o.paymentMethod}).${o.paymentMethod === 'ONLINE' ? ' Prepaid: decide about the refund.' : ' COD failure counted for the customer.'}`];
+        }
+      } else {
+        await addEvent(tx, o.id, 'RTO_DELIVERED', title, { dedupeKey: 'rto-delivered', at });
+        if (o.status === 'RTO' || canEnterRto) await releaseOrderResources(tx, o); // goods are back: put them on the shelf
+        if (o.status === 'RTO' || canEnterRto) {
+          fx.alert = [`${orderLabel(o.orderNumber)} reached the warehouse again.${o.paymentMethod === 'ONLINE' ? ' Prepaid: issue the refund from Admin → Orders.' : ' COD failure counted & stock returned.'}`];
+        }
+      }
     } else if (kind === 'CANCELLED' || kind === 'LOST') {
       await addEvent(tx, o.id, kind, label, { visible: false, dedupeKey: key, at });
       fx.alert = [`Courier status for ${orderLabel(o.orderNumber)}: ${label}. Check Shiprocket.`];
@@ -228,6 +251,7 @@ export async function applyTrackingUpdate(u: {
     return { id: o.id, fx };
   });
   if (!result) return 'NOT_FOUND';
+  if (result.fx.notify === 'SHIPPED') await notifyShipped(result.id).catch(() => {});
   if (result.fx.notify === 'DELIVERED') await notifyDelivered(result.id).catch(() => {});
   if (result.fx.alert) await alertAdmin('Shipment update needs attention', result.fx.alert, `trk-alert:${result.id}:${kind}`).catch(() => {});
   return 'APPLIED';

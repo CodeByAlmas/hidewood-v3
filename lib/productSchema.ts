@@ -8,6 +8,25 @@ const stock = z.preprocess(
   z.coerce.number().int().min(0).max(100000).nullable().optional()
 );
 const text = (max: number) => z.string().max(max);
+const safeImagePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine(
+    (v) => (v.startsWith('/') && !v.startsWith('//')) || /^https:\/\/[^\s]+$/i.test(v),
+    'Image must be a relative path (/...) or https:// URL'
+  );
+const optSafeImagePath = z.preprocess(
+  (v) => (v === undefined ? undefined : v === '' || v === null ? null : v),
+  safeImagePath.nullable().optional()
+);
+const colorVariantSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  hex: z.string().trim().max(24).optional().default(''),
+  sizes: z.array(text(32)).max(30).optional().default([]),
+  images: z.array(safeImagePath).max(20).optional().default([]),
+});
 
 export const productInputSchema = z.object({
   name: text(160).min(2),
@@ -18,12 +37,12 @@ export const productInputSchema = z.object({
   priceUsd: optNullableMoney,
   stockCount: stock,
   isNewArrival: z.boolean().optional(),
-  coverPrimary: text(500).optional().nullable(),
-  coverHover: text(500).optional().nullable(),
-  images: z.array(text(500)).max(20).optional(),
+  coverPrimary: optSafeImagePath,
+  coverHover: optSafeImagePath,
+  images: z.array(safeImagePath).max(20).optional(),
   sizes: z.array(text(32)).max(30).optional(),
   hasColors: z.boolean().optional(),
-  colors: z.any().optional(),
+  colors: z.array(colorVariantSchema).max(20).optional(),
   description: text(10000).optional(),
   spec: text(10000).optional(),
   hsnCode: z.string().trim().regex(/^\d{4,8}$/, 'HSN code must be 4 to 8 digits (4202 for bags / wallets, 4203 for belts)').optional(),

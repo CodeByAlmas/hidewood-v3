@@ -15,7 +15,30 @@ import { cleanupRateLimits } from './rateLimit';
  *   3. courier tracking fallback (if a Shiprocket webhook was missed)
  *   4. refresh exchange rates, delete expired OTPs / sessions / rate-limit rows / old webhook ids
  */
+const MAINT_LOCK_KEY = 'lock:maintenance';
+const MAINT_LEASE_SECONDS = 110;
+
+async function acquireMaintenanceLock(): Promise<Date | null> {
+  const rows = await prisma.$queryRaw<{ resetAt: Date }[]>`
+    INSERT INTO "RateLimit" ("key", "count", "resetAt")
+    VALUES (${MAINT_LOCK_KEY}, 1, now() + (${MAINT_LEASE_SECONDS}::double precision * interval '1 second'))
+    ON CONFLICT ("key") DO UPDATE SET
+      "count"   = "RateLimit"."count" + 1,
+      "resetAt" = now() + (${MAINT_LEASE_SECONDS}::double precision * interval '1 second')
+    WHERE "RateLimit"."resetAt" <= now()
+    RETURNING "resetAt"`;
+  return rows[0]?.resetAt ?? null;
+}
+
+async function releaseMaintenanceLock(leaseAt: Date) {
+  await prisma.$executeRaw`DELETE FROM "RateLimit" WHERE "key" = ${MAINT_LOCK_KEY} AND "resetAt" = ${leaseAt}`.catch(() => {});
+}
+
 export async function runMaintenance() {
+  const leaseAt = await acquireMaintenanceLock();
+  if (!leaseAt) {
+    return { skipped: true, reason: 'Maintenance is already running.' };
+  }
   const out: Record<string, unknown> = {};
   const step = async (name: string, fn: () => Promise<unknown>) => {
     try {
@@ -26,23 +49,27 @@ export async function runMaintenance() {
     }
   };
 
-  await step('orders', () => expireStaleOrders(50));
-  await step('emails', () => processOutbox({ limit: 60 })); // about 60 sends fit comfortably inside the 60 s limit
-  await step('tracking', () => syncTracking(25));
-  await step('fx', async () => {
-    const newest = await prisma.fxRate.findFirst({ orderBy: { fetchedAt: 'desc' }, select: { fetchedAt: true } });
-    if (!newest || Date.now() - newest.fetchedAt.getTime() > 12 * 3600_000) return (await refreshFxRates()) ?? 'unchanged';
-    return 'fresh';
-  });
-  await step('cleanup', async () => {
-    await Promise.all([
-      cleanupOtps(),
-      cleanupSessions(),
-      cleanupRateLimits(),
-      cleanupNotifications(),
-      prisma.webhookEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 86400_000) } } }),
-    ]);
-    return 'done';
-  });
-  return out;
+  try {
+    await step('orders', () => expireStaleOrders(30));
+    await step('emails', () => processOutbox({ limit: 40 })); // 40 * ~550ms (~22s) stays safely inside maxDuration=60
+    await step('tracking', () => syncTracking(20));
+    await step('fx', async () => {
+      const newest = await prisma.fxRate.findFirst({ orderBy: { fetchedAt: 'desc' }, select: { fetchedAt: true } });
+      if (!newest || Date.now() - newest.fetchedAt.getTime() > 12 * 3600_000) return (await refreshFxRates()) ?? 'unchanged';
+      return 'fresh';
+    });
+    await step('cleanup', async () => {
+      await Promise.all([
+        cleanupOtps(),
+        cleanupSessions(),
+        cleanupRateLimits(),
+        cleanupNotifications(),
+        prisma.webhookEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 86400_000) } } }),
+      ]);
+      return 'done';
+    });
+    return out;
+  } finally {
+    await releaseMaintenanceLock(leaseAt);
+  }
 }
