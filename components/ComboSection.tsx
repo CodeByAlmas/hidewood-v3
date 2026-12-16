@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { motion, useInView } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useRegion } from '@/context/RegionContext';
+import { convertUsdForDisplay } from '@/lib/storefrontRegion';
 
 export interface ComboItem {
   id: string;
@@ -22,15 +23,16 @@ export interface ComboItem {
 }
 
 function ComboCard({ combo }: { combo: ComboItem }) {
-  const { region, formatMoney } = useRegion();
+  const { info, region, currency, formatMoney } = useRegion();
   const cardRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
 
+  const convertedUsd = convertUsdForDisplay(combo.priceUsd, currency, info?.rates);
   const priceBadge =
     region === 'IN'
       ? `₹${combo.comboPrice.toLocaleString('en-IN')}`
-      : region === 'GLOBAL' && combo.priceUsd
-        ? formatMoney(combo.priceUsd)
+      : region === 'GLOBAL' && convertedUsd !== null
+        ? formatMoney(convertedUsd, currency)
         : null;
 
   return (

@@ -4,6 +4,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRegion } from '@/context/RegionContext';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
+import { resolveSupportEmail } from '@/lib/storefrontRegion';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { ArrowUpRight, Compass, ShieldCheck } from 'lucide-react';
 
@@ -207,7 +208,7 @@ export default function Footer() {
               CUSTOMER SUPPORT
             </h4>
             <div className="text-xs sm:text-sm text-neutral-300 space-y-2 font-mono">
-              <p>{info?.contact?.email || (region === 'GLOBAL' ? 'support@hidewood.com' : 'support@hidewood.in')}</p>
+              <p>{resolveSupportEmail(region, info?.contact?.email) ?? 'Customer Support'}</p>
 
               <div className="pt-1">
                 <Link

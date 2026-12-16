@@ -9,6 +9,7 @@ import { useCartStore } from '@/store/useCartStore';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
+import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@/lib/storefrontRegion';
 
 export interface Product {
   id: string;
@@ -16,6 +17,10 @@ export interface Product {
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  availability?: {
+    perSize?: boolean;
+    sizes?: Record<string, number | null>;
+  };
   badge?: string;
   category: string;
   description: string;
@@ -43,7 +48,7 @@ function ProductItem({
   onSelect: (product: Product) => void;
 }) {
   const router = useRouter();
-  const { formatProduct } = useRegion();
+  const { region, formatProduct } = useRegion();
   const cardRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
 
@@ -59,10 +64,12 @@ function ProductItem({
   const primaryImg = prod.coverPrimary || prod.images?.[0] || '/belt-macro.png';
   const hoverImg = prod.coverHover || prod.images?.[1] || primaryImg;
   const hasSecondary = hoverImg !== primaryImg;
+  const regionAvailable = isAvailableInRegion(prod, region);
+  const quickSize = pickQuickAddSize(prod.sizes, prod.availability);
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!prod.inStock) return;
+    if (!prod.inStock || !regionAvailable) return;
 
     addItemToCart({
       id: `${prod.id}::quick`,
@@ -70,7 +77,7 @@ function ProductItem({
       priceUsd: prod.priceUsd ?? null,
       name: prod.name,
       price: prod.price,
-      size: prod.sizes?.[0] || 'Free Size',
+      size: quickSize,
       quantity: 1,
       image: primaryImg,
       category: prod.category,
@@ -184,7 +191,7 @@ function ProductItem({
         {/* Action Button Bar */}
         <div className="absolute bottom-2.5 inset-x-2.5 z-20">
           <AnimatePresence>
-            {prod.inStock ? (
+            {prod.inStock && regionAvailable ? (
               <button
                 type="button"
                 onClick={handleQuickAdd}
@@ -198,11 +205,11 @@ function ProductItem({
                 ) : (
                   <>
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Quick Add &bull; {sizeLabel(prod.sizes?.[0] || 'Free Size')}</span>
+                    <span>Quick Add &bull; {sizeLabel(quickSize)}</span>
                   </>
                 )}
               </button>
-            ) : (
+            ) : !prod.inStock ? (
               <button
                 type="button"
                 onClick={handleNotifyMe}
@@ -211,7 +218,7 @@ function ProductItem({
                 <Bell className="w-3.5 h-3.5 text-red-500" />
                 <span>NOTIFY ME WHEN BACK</span>
               </button>
-            )}
+            ) : null}
           </AnimatePresence>
         </div>
       </div>
@@ -236,7 +243,7 @@ function ProductItem({
         </div>
       </div>
       <p className="text-[10px] text-neutral-500 font-sans truncate mt-0.5">
-        {prod.spec || 'Pure Leather Piece'}
+        {regionalizeProductText(prod.spec, region) || 'Pure Leather Piece'}
       </p>
     </article>
   );
@@ -246,7 +253,7 @@ export default function ProductGrid({
   products: initialProducts,
   onSelectProduct,
 }: ProductGridProps) {
-  const { freeShipText } = useRegion();
+  const { region, freeShipText } = useRegion();
   const [liveCatalog, setLiveCatalog] = useState<Product[]>(initialProducts || []);
   const [isLoading, setIsLoading] = useState(!initialProducts || initialProducts.length === 0);
 
@@ -268,6 +275,7 @@ export default function ProductGrid({
             price: p.price,
             priceUsd: p.priceUsd ?? null,
             sizes: Array.isArray(p.sizes) ? p.sizes : [],
+            availability: p.availability,
             badge: p.isNewArrival ? 'New Drop' : (p.featuredSale ? 'Flash Sale' : ''),
             category: p.subCategory || p.category,
             description: p.description || '',
@@ -293,17 +301,22 @@ export default function ProductGrid({
     fetchDatabaseCatalog();
   }, [initialProducts]);
 
+  const visibleCatalog = useMemo(
+    () => liveCatalog.filter((p) => isAvailableInRegion(p, region)),
+    [liveCatalog, region]
+  );
+
   const rowChunks = useMemo(() => {
     const chunks: Product[][] = [];
     let i = 0;
-    while (i < liveCatalog.length) {
+    while (i < visibleCatalog.length) {
       const patternIndex = chunks.length % 3;
       const size = patternIndex === 0 ? 4 : 3;
-      chunks.push(liveCatalog.slice(i, i + size));
+      chunks.push(visibleCatalog.slice(i, i + size));
       i += size;
     }
     return chunks;
-  }, [liveCatalog]);
+  }, [visibleCatalog]);
 
   return (
     <section
@@ -334,7 +347,7 @@ export default function ProductGrid({
             <Loader2 className="w-6 h-6 animate-spin text-red-600 mb-2" />
             <span>Loading Atelier Catalog...</span>
           </div>
-        ) : liveCatalog.length === 0 ? (
+        ) : visibleCatalog.length === 0 ? (
           <div className="p-12 border border-dashed border-black/15 bg-white/60 text-center font-mono my-4">
             <p className="text-xs uppercase text-neutral-500 font-bold">
               Catalog updating. Products added via admin console will appear here automatically.

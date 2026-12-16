@@ -15,11 +15,18 @@ import DropReservationBanner from '@/components/DropReservationBanner';
 import ComboSection from '@/components/ComboSection';
 import { useAtelierTransition } from '@/context/TransitionContext';
 import { useRegion } from '@/context/RegionContext';
+import { isAvailableInRegion } from '@/lib/storefrontRegion';
 
 interface Product {
   id: string;
   name: string;
   price: number;
+  priceUsd?: number | null;
+  sizes?: string[];
+  availability?: {
+    perSize?: boolean;
+    sizes?: Record<string, number | null>;
+  };
   badge: string;
   category: string;
   description: string;
@@ -33,6 +40,12 @@ interface ApiProductSummary {
   slug?: string;
   name: string;
   price: number;
+  priceUsd?: number | null;
+  sizes?: string[];
+  availability?: {
+    perSize?: boolean;
+    sizes?: Record<string, number | null>;
+  };
   isNewArrival?: boolean;
   featuredSale?: boolean;
   subCategory?: string;
@@ -70,6 +83,9 @@ export default function HomeClient() {
             id: p.slug || p.id,
             name: p.name,
             price: p.price,
+            priceUsd: p.priceUsd ?? null,
+            sizes: Array.isArray(p.sizes) ? p.sizes : [],
+            availability: p.availability,
             badge: p.isNewArrival ? 'New Drop' : (p.featuredSale ? 'Special Price' : ''),
             category: p.subCategory || p.category,
             description: p.description || '',
@@ -136,7 +152,7 @@ export default function HomeClient() {
           />
 
           <ProductGrid
-            products={liveProducts}
+            products={liveProducts.filter((p) => isAvailableInRegion(p, region))}
             onSelectProduct={(prod) => {
               navigateTo(`/products/${encodeURIComponent(prod.id)}`);
             }}

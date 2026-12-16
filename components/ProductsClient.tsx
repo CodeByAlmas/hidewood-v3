@@ -22,6 +22,7 @@ import {
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useCartStore } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
+import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@/lib/storefrontRegion';
 
 export interface CatalogItem {
   id: string;
@@ -30,6 +31,10 @@ export interface CatalogItem {
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  availability?: {
+    perSize?: boolean;
+    sizes?: Record<string, number | null>;
+  };
   mrp?: number;
   badge?: string;
   category: string;
@@ -89,7 +94,7 @@ function ShopProductCard({
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!prod.inStock) return;
+    if (!prod.inStock || !isAvailableInRegion(prod, regionInfo?.region)) return;
 
     addItemToCart({
       id: `${prod.id}::quick`,
@@ -97,7 +102,7 @@ function ShopProductCard({
       priceUsd: prod.priceUsd ?? null,
       name: prod.name,
       price: prod.price,
-      size: prod.sizes?.[0] || 'Free Size',
+      size: pickQuickAddSize(prod.sizes, prod.availability),
       quantity: 1,
       image: primaryImage,
       category: prod.category,
@@ -274,7 +279,7 @@ function ShopProductCard({
 
           <p className="text-[10px] text-neutral-500 font-sans truncate mt-0.5">
             {prod.subCategory ? `${prod.subCategory} • ` : ''}
-            {prod.spec || 'Pure Leather Piece'}
+            {regionalizeProductText(prod.spec, regionInfo?.region) || 'Pure Leather Piece'}
           </p>
         </div>
       </div>
@@ -326,19 +331,24 @@ function ShopAll() {
     fetchCatalog();
   }, []);
 
-  // Category chips come from the products that really exist, so a category added later in the admin
-  // appears by itself and no chip is ever empty. Until the catalogue has loaded the default chips are shown.
+  const regionalProducts = useMemo(
+    () => products.filter((item) => isAvailableInRegion(item, regionInfo?.region)),
+    [products, regionInfo?.region]
+  );
+
+  // Category chips come from the regionally available products, so a category added later in the admin
+  // appears by itself and no chip is ever empty on IN or GLOBAL. Until loaded, the default chips are shown.
   const categoryChips = useMemo(() => {
-    if (products.length === 0) return CATEGORIES;
+    if (!regionInfo || products.length === 0) return CATEGORIES;
     const present = new Map<string, string>(); // lower-case -> UPPER-CASE
-    for (const p of products) {
+    for (const p of regionalProducts) {
       const c = (p.category || '').trim();
       if (c && !present.has(c.toLowerCase())) present.set(c.toLowerCase(), c.toUpperCase());
     }
     const known = CATEGORIES.slice(1).filter((k) => present.has(k.toLowerCase()));
     const extra = [...present.values()].filter((v) => !CATEGORIES.some((k) => k.toLowerCase() === v.toLowerCase())).sort();
     return ['ALL PRODUCTS', ...known, ...extra];
-  }, [products]);
+  }, [regionInfo, products.length, regionalProducts]);
 
   // The address (?category=...) is the single source of truth, so the navbar links, the back button and
   // a shared link all show the same list.
@@ -352,9 +362,7 @@ function ShopAll() {
   };
 
   const filteredProducts = useMemo(() => {
-    let result = [...products];
-    // on the .com store a piece without a USD price cannot be sold, so it is not listed
-    if (isGlobal) result = result.filter((item) => !!item.priceUsd);
+    let result = [...regionalProducts];
     const shown = (item: CatalogItem) => (isGlobal ? item.priceUsd ?? 0 : item.price);
 
     if (activeCategory !== 'ALL PRODUCTS') {
@@ -394,7 +402,7 @@ function ShopAll() {
     }
 
     return result;
-  }, [products, activeCategory, searchQuery, sortBy, onlyInStock, priceRange, isGlobal]);
+  }, [regionalProducts, activeCategory, searchQuery, sortBy, onlyInStock, priceRange, isGlobal]);
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -439,7 +447,7 @@ function ShopAll() {
     name: 'HIDEWOOD | 100% Genuine Full-Grain Leather Products',
     description:
       'Explore handcrafted full-grain leather belts, slim wallets, duffels, leather jackets, and accessories made in Kanpur.',
-    url: 'https://hidewood.in/products',
+    url: isGlobal ? 'https://hidewood.com/products' : 'https://hidewood.in/products',
     mainEntity: {
       '@type': 'ItemList',
       itemListElement: filteredProducts.slice(0, 48).map((prod, index) => ({
@@ -452,8 +460,8 @@ function ShopAll() {
           image: prod.coverPrimary || prod.images?.[0] || '',
           offers: {
             '@type': 'Offer',
-            priceCurrency: 'INR',
-            price: prod.price,
+            priceCurrency: isGlobal ? 'USD' : 'INR',
+            price: isGlobal ? (prod.priceUsd ?? undefined) : prod.price,
             availability: prod.inStock
               ? 'https://schema.org/InStock'
               : 'https://schema.org/OutOfStock',

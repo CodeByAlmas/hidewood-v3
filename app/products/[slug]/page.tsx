@@ -23,6 +23,7 @@ import {
 import { useCartStore } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
+import { hasValidUsdPrice, isAvailableInRegion, regionalizeProductText } from '@/lib/storefrontRegion';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 
 interface PageProps {
@@ -110,7 +111,7 @@ function DesktopGalleryShot({
 }
 
 function RelatedProductCard({ prod }: { prod: ProductDetail }) {
-  const { formatProduct } = useRegion();
+  const { region, formatProduct } = useRegion();
   const cardRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
   const [isHovered, setIsHovered] = useState(false);
@@ -224,7 +225,7 @@ function RelatedProductCard({ prod }: { prod: ProductDetail }) {
         </div>
 
         <p className="text-[11px] text-neutral-500 font-sans truncate mt-0.5">
-          {prod.spec || '100% Full-Grain Leather'}
+          {regionalizeProductText(prod.spec, region) || '100% Full-Grain Leather'}
         </p>
       </Link>
     </article>
@@ -323,7 +324,9 @@ export default function ProductDetailPage({ params }: PageProps) {
 
   const relatedProducts = useMemo(() => {
     if (!product || allProducts.length === 0) return [];
-    const others = allProducts.filter((p) => (p.slug || p.id) !== (product.slug || product.id));
+    const others = allProducts.filter(
+      (p) => (p.slug || p.id) !== (product.slug || product.id) && isAvailableInRegion(p, regionInfo?.region)
+    );
     const sameCategory = others.filter(
       (p) => p.category?.toLowerCase() === product.category?.toLowerCase()
     );
@@ -331,7 +334,7 @@ export default function ProductDetailPage({ params }: PageProps) {
       (p) => p.category?.toLowerCase() !== product.category?.toLowerCase()
     );
     return [...sameCategory, ...diffCategory].slice(0, 4);
-  }, [product, allProducts]);
+  }, [product, allProducts, regionInfo?.region]);
 
   const discountPercent = useMemo(() => {
     if (!product?.mrp || product.mrp <= product.price) return 0;
@@ -339,6 +342,8 @@ export default function ProductDetailPage({ params }: PageProps) {
   }, [product]);
 
   const inIndia = !regionInfo || regionInfo.region === 'IN';
+  const regionReady = regionInfo !== null;
+  const unavailableInRegion = !!regionInfo && regionInfo.region === 'GLOBAL' && (!product || !hasValidUsdPrice(product.priceUsd));
   const returnDays = regionInfo?.returnWindowDays ?? 7;
   const freeAbove = regionInfo?.shipping?.freeAbove;
   const freeShipLabel = freeAbove
@@ -353,13 +358,14 @@ export default function ProductDetailPage({ params }: PageProps) {
   const sizeLeft = (sz: string): number | null | undefined => product?.availability?.sizes?.[sz];
   const selectedLeft = sizeLeft(selectedSize);
   const selectedSoldOut = selectedLeft === 0;
+  const purchaseBlocked = !product || !product.inStock || selectedSoldOut || !regionReady || unavailableInRegion;
   const maxQty = Math.max(1, Math.min(10, typeof selectedLeft === 'number' ? selectedLeft : 10));
   useEffect(() => {
     setQuantity((q) => Math.min(Math.max(1, q), maxQty));
   }, [maxQty]);
 
   const handleAddToCart = () => {
-    if (!product || !product.inStock || selectedSoldOut) return;
+    if (!product || purchaseBlocked) return;
 
     addItemToCart({
       id: `${product.slug}::${selectedSize}${selectedColor ? `::${selectedColor}` : ''}`,
@@ -377,7 +383,7 @@ export default function ProductDetailPage({ params }: PageProps) {
   };
 
   const handleBuyNow = () => {
-    if (!product || !product.inStock || selectedSoldOut) return;
+    if (!product || purchaseBlocked) return;
     handleAddToCart();
     router.push('/cart');
   };
@@ -745,6 +751,17 @@ export default function ProductDetailPage({ params }: PageProps) {
               {/* Quantity & CTA Buttons */}
               {product.inStock ? (
                 <div className="flex flex-col gap-3 mb-7">
+                  {unavailableInRegion && (
+                    <div
+                      role="status"
+                      className="border border-amber-300 bg-amber-50 p-3.5 text-xs font-mono text-amber-900"
+                    >
+                      <strong className="uppercase block mb-0.5">Not available in your region</strong>
+                      <span>This piece is currently only available on our India store (hidewood.in).</span>
+                    </div>
+                  )}
+
+                  {!unavailableInRegion && (
                   <div className="flex items-center justify-between border border-black/15 bg-white px-4 py-2.5 w-full">
                     <span className="font-mono text-xs uppercase font-medium text-neutral-600">
                       Quantity
@@ -773,12 +790,15 @@ export default function ProductDetailPage({ params }: PageProps) {
                       </button>
                     </div>
                   </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      className="w-full bg-white text-black border border-black hover:bg-neutral-100 py-3.5 px-5 text-xs uppercase font-mono font-semibold tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2"
+                      disabled={purchaseBlocked}
+                      aria-disabled={purchaseBlocked}
+                      className="w-full bg-white text-black border border-black hover:bg-neutral-100 py-3.5 px-5 text-xs uppercase font-mono font-semibold tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
                     >
                       <ShoppingBag className="w-4 h-4" />
                       <span>Add to Bag</span>
@@ -787,10 +807,16 @@ export default function ProductDetailPage({ params }: PageProps) {
                     <button
                       type="button"
                       onClick={handleBuyNow}
-                      className="w-full bg-black text-white hover:bg-neutral-800 py-3.5 px-5 text-xs uppercase font-mono font-semibold tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                      disabled={purchaseBlocked}
+                      aria-disabled={purchaseBlocked}
+                      className="w-full bg-black text-white hover:bg-neutral-800 py-3.5 px-5 text-xs uppercase font-mono font-semibold tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black"
                     >
                       <Zap className="w-4 h-4 fill-white" />
-                      <span>Buy Now &bull; {formatProduct(product, quantity) ?? ''}</span>
+                      <span>
+                        {unavailableInRegion
+                          ? 'Buy Now • Unavailable'
+                          : `Buy Now • ${formatProduct(product, quantity) ?? ''}`}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -831,7 +857,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                   </button>
                   {expandedAccordion === 'specs' && (
                     <div className="pb-4 space-y-2 text-xs text-neutral-600 font-sans leading-relaxed">
-                      <div><strong className="text-black font-medium">Build:</strong> {product.spec}</div>
+                      <div><strong className="text-black font-medium">Build:</strong> {regionalizeProductText(product.spec, regionInfo?.region)}</div>
                       <div><strong className="text-black font-medium">Category:</strong> {product.category}{product.subCategory ? ` — ${product.subCategory}` : ''}</div>
                       <div><strong className="text-black font-medium">Personalisation:</strong> Want initials or a gift note? <Link href="/contact" className="underline">Write to us</Link> before you order.</div>
                     </div>

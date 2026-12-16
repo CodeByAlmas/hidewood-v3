@@ -21,6 +21,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useRegion } from '@/context/RegionContext';
 import { firstName } from '@/lib/clientFormat';
 import { getStoredCategories, DEFAULT_CATEGORY_SUB_MAP } from '@/lib/categories';
+import { resolveSupportEmail } from '@/lib/storefrontRegion';
 
 interface NavbarProps {
   bagCount?: number;
@@ -723,7 +724,7 @@ export default function Navbar({
             <div className="border border-white/10 p-3 bg-white/[0.03] flex flex-col gap-1 text-xs text-neutral-300 mt-4">
               <div className="flex justify-between items-center font-mono text-[10px]">
                 <span className="text-neutral-400">CUSTOMER CARE</span>
-                <span className="text-white">{regionInfo?.contact?.email || 'support@hidewood.in'}</span>
+                <span className="text-white">{resolveSupportEmail(regionInfo?.region ?? null, regionInfo?.contact?.email) ?? 'Customer Support'}</span>
               </div>
               <p className="text-[9px] font-mono text-neutral-500 pt-1 border-t border-white/5 uppercase">
                 Kanpur Workshop &bull; 100% Real Leather
