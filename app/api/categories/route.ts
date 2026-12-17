@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { adminGate, ipOf } from '@/lib/adminApi';
+import { verifyAdminSession } from '@/lib/adminAuth';
 import { audit } from '@/lib/audit';
+import { getRegion } from '@/lib/region';
+import { isAvailableInRegion } from '@/lib/storefrontRegion';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,23 +23,40 @@ const postSchema = z.object({
 });
 
 // 1. GET: Public read-only access for storefront navigation (never mutates DB on GET)
-export async function GET() {
+export async function GET(req?: NextRequest) {
   try {
+    const region = req ? getRegion(req.headers) : 'IN';
+    const isAdmin = req ? await verifyAdminSession(req) : false;
+    const filterRegional = region === 'GLOBAL' && !isAdmin;
+
     const [allProducts, list] = await Promise.all([
-      prisma.product.findMany({ select: { category: true, subCategory: true } }),
+      prisma.product.findMany({ select: { category: true, subCategory: true, priceUsd: true } }),
       prisma.categoryTaxonomy.findMany({ orderBy: { createdAt: 'asc' } }),
     ]);
 
+    const visibleProducts = filterRegional
+      ? allProducts.filter((prod) => isAvailableInRegion(prod, 'GLOBAL'))
+      : allProducts;
+    const activeCats = new Set(
+      visibleProducts.map((prod) => prod.category?.trim().toLowerCase()).filter(Boolean) as string[]
+    );
+
     const categoriesMap: Record<string, string[]> = {};
     if (list.length === 0) {
-      for (const name of DEFAULT_CATEGORIES) categoriesMap[name] = [];
+      for (const name of DEFAULT_CATEGORIES) {
+        if (!filterRegional || activeCats.has(name.toLowerCase())) {
+          categoriesMap[name] = [];
+        }
+      }
     } else {
       for (const item of list) {
-        categoriesMap[item.name] = [...(item.subCategories || [])];
+        if (!filterRegional || activeCats.has(item.name.trim().toLowerCase())) {
+          categoriesMap[item.name] = [...(item.subCategories || [])];
+        }
       }
     }
 
-    for (const prod of allProducts) {
+    for (const prod of visibleProducts) {
       const cat = prod.category?.trim();
       const sub = prod.subCategory?.trim();
       if (cat && sub && sub !== 'General') {

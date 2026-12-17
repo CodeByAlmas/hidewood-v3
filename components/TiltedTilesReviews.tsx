@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import { motion, useSpring, useMotionValue, useTransform } from 'framer-motion';
 import { ShieldCheck } from 'lucide-react';
+import { useRegion } from '@/context/RegionContext';
 
 export interface AtelierStandardTile {
   id: string;
@@ -85,10 +86,10 @@ const STANDARDS_COL_3: AtelierStandardTile[] = [
     id: 'std-07',
     specLabel: '07 // ENCRYPTED CHECKOUT',
     pillar: 'Server-Verified Totals',
-    location: 'Razorpay & COD',
-    title: 'Protected Payments & COD',
+    location: 'Protected Checkout',
+    title: 'Server-Verified Checkout',
     summary:
-      'Online payments run through Razorpay with server-side webhook verification; eligible India pincodes also support SMS-verified Cash on Delivery.',
+      'Order totals, currency conversion, and stock checks are validated on our servers before checkout, with TLS-encrypted sessions and webhook order confirmation.',
     image: '/banners/banner-accessories.png',
   },
   {
@@ -113,10 +114,20 @@ const STANDARDS_COL_3: AtelierStandardTile[] = [
   },
 ];
 
+const INDIA_CHECKOUT_TILE: AtelierStandardTile = {
+  id: 'std-07',
+  specLabel: '07 // ENCRYPTED CHECKOUT',
+  pillar: 'Server-Verified Totals',
+  location: 'Razorpay & COD',
+  title: 'Protected Payments & COD',
+  summary:
+    'Online payments run through Razorpay with server-side webhook verification; eligible India pincodes also support SMS-verified Cash on Delivery.',
+  image: '/banners/banner-accessories.png',
+};
+
 // 3X Array duplicate for continuous seamless wrap loop
 const SEAMLESS_COL_1 = [...STANDARDS_COL_1, ...STANDARDS_COL_1, ...STANDARDS_COL_1];
 const SEAMLESS_COL_2 = [...STANDARDS_COL_2, ...STANDARDS_COL_2, ...STANDARDS_COL_2];
-const SEAMLESS_COL_3 = [...STANDARDS_COL_3, ...STANDARDS_COL_3, ...STANDARDS_COL_3];
 
 function InteractiveTile({ item }: { item: AtelierStandardTile }) {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -202,7 +213,13 @@ function InteractiveTile({ item }: { item: AtelierStandardTile }) {
 }
 
 export default function TiltedTilesReviews() {
+  const { region } = useRegion();
   const containerRef = useRef<HTMLDivElement>(null);
+  const col3Tiles =
+    region === 'IN'
+      ? [INDIA_CHECKOUT_TILE, ...STANDARDS_COL_3.slice(1)]
+      : STANDARDS_COL_3;
+  const seamlessCol3 = [...col3Tiles, ...col3Tiles, ...col3Tiles];
 
   return (
     <section
@@ -254,7 +271,7 @@ export default function TiltedTilesReviews() {
             transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
             className="flex flex-col gap-4 sm:gap-6 w-[280px] sm:w-[320px] lg:w-[350px] shrink-0"
           >
-            {SEAMLESS_COL_3.map((item, idx) => (
+            {seamlessCol3.map((item, idx) => (
               <InteractiveTile key={`col3-${item.id}-${idx}`} item={item} />
             ))}
           </motion.div>

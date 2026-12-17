@@ -5,6 +5,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowUpRight, X, Sparkles, Lock } from 'lucide-react';
 import { TextRoll } from './Navbar';
+import { useRegion } from '@/context/RegionContext';
 
 export interface SubCategoryItem {
   id: string;
@@ -229,6 +230,7 @@ export default function CategoryRunway({
   isReady = true,
   onSelectSubCategory,
 }: CategoryRunwayProps) {
+  const { region } = useRegion();
   const [activeCard, setActiveCard] = useState<number>(0);
   const [glassModalCat, setGlassModalCat] = useState<ParentCategory | null>(null);
   const [hasTriggered, setHasTriggered] = useState(false);
@@ -270,7 +272,9 @@ export default function CategoryRunway({
               </h2>
             </div>
             <p className="text-[10px] sm:text-xs text-neutral-500 font-medium font-mono">
-              Belts In Stock &bull; Ready to Ship Across India
+              {region === 'IN'
+                ? 'Belts In Stock • Ready to Ship Across India'
+                : 'Belts In Stock • Full-Grain Leather Crafted in Kanpur'}
             </p>
           </div>
 

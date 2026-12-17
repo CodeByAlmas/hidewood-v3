@@ -130,5 +130,38 @@ check('Fix 6: resolveSupportEmail avoids flashing support@hidewood.in before reg
   assert.ok(!navbar.includes("'support@hidewood.in'"), 'Navbar must not inline literal support@hidewood.in fallback');
 });
 
+check('Phase C.2.1 DEF-01: Categories API & Navbar/Footer hide empty GLOBAL categories cleanly while preserving IN', () => {
+  const catRoute = readSource('app/api/categories/route.ts');
+  assert.match(catRoute, /getRegion\(req\.headers\)/);
+  assert.match(catRoute, /verifyAdminSession\(req\)/);
+  assert.match(catRoute, /isAvailableInRegion\(prod,\s*'GLOBAL'\)/);
+  assert.match(catRoute, /const filterRegional = region === 'GLOBAL' && !isAdmin/);
+
+  const navbar = readSource('components/Navbar.tsx');
+  assert.match(navbar, /const \[categoriesLoaded,\s*setCategoriesLoaded\] = useState\(false\)/);
+  assert.match(navbar, /!categoriesLoaded && regionInfo\?\.region !== 'IN' \? \{\} : categoryMap/);
+
+  const footer = readSource('components/Footer.tsx');
+  assert.match(footer, /fetch\('\/api\/categories'/);
+  assert.match(footer, /label:\s*'Handcrafted Shoes',\s*category:\s*'welted footwear',\s*regionalOptional:\s*true/);
+  assert.match(footer, /if \(region === 'IN'\) return true;/);
+  assert.match(footer, /if \(region === 'GLOBAL'\) return availableCategories\?\.includes\(entry\.category\) \?\? false;/);
+});
+
+check('Phase C.2.1 DEF-02: CategoryRunway replaces India shipping copy on GLOBAL/pre-region without losing IN copy', () => {
+  const runway = readSource('components/CategoryRunway.tsx');
+  assert.match(runway, /const \{ region \} = useRegion\(\)/);
+  assert.match(runway, /region === 'IN'\s*\?\s*'Belts In Stock • Ready to Ship Across India'\s*:\s*'Belts In Stock • Full-Grain Leather Crafted in Kanpur'/);
+});
+
+check('Phase C.2.1 DEF-03: TiltedTilesReviews omits COD/India-pincode copy outside IN while preserving IN tile', () => {
+  const tiles = readSource('components/TiltedTilesReviews.tsx');
+  assert.match(tiles, /const \{ region \} = useRegion\(\)/);
+  assert.match(tiles, /location:\s*'Protected Checkout'/);
+  assert.match(tiles, /title:\s*'Server-Verified Checkout'/);
+  assert.match(tiles, /INDIA_CHECKOUT_TILE[\s\S]*location:\s*'Razorpay & COD'[\s\S]*eligible India pincodes also support SMS-verified Cash on Delivery/);
+  assert.match(tiles, /region === 'IN'\s*\?\s*\[INDIA_CHECKOUT_TILE,\s*\.\.\.STANDARDS_COL_3\.slice\(1\)\]\s*:\s*STANDARDS_COL_3/);
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

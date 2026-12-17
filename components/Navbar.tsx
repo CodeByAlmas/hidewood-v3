@@ -168,6 +168,7 @@ export default function Navbar({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const [categoryMap, setCategoryMap] = useState<Record<string, string[]>>(DEFAULT_CATEGORY_SUB_MAP);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [isProductsOpen, setIsProductsOpen] = useState(false);
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(0);
   const dropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -192,10 +193,13 @@ export default function Navbar({
       .then((data) => {
         if (isMounted && data.categories) {
           setCategoryMap(data.categories);
+          setCategoriesLoaded(true);
           localStorage.setItem('hidewood_categories_map', JSON.stringify(data.categories));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (isMounted) setCategoriesLoaded(true);
+      });
 
     window.addEventListener('hidewood_categories_updated', updateCats);
     return () => {
@@ -266,9 +270,12 @@ export default function Navbar({
     }, 200);
   };
 
-  const categoriesList = Object.keys(categoryMap);
-  const currentCategoryName = categoriesList[activeCategoryIndex] || categoriesList[0] || 'Full-Grain Belts';
-  const currentSubCategories = categoryMap[currentCategoryName] || [];
+  // Avoid exposing cached/default India-only categories on GLOBAL before live /api/categories resolves.
+  const activeCategoryMap =
+    !categoriesLoaded && regionInfo?.region !== 'IN' ? {} : categoryMap;
+  const categoriesList = Object.keys(activeCategoryMap);
+  const currentCategoryName = categoriesList[activeCategoryIndex] || categoriesList[0] || '';
+  const currentSubCategories = activeCategoryMap[currentCategoryName] || [];
 
   return (
     <>
@@ -362,7 +369,7 @@ export default function Navbar({
 
                         {categoriesList.map((catName, idx) => {
                           const isSelected = activeCategoryIndex === idx;
-                          const subCount = (categoryMap[catName] || []).length;
+                          const subCount = (activeCategoryMap[catName] || []).length;
                           return (
                             <div
                               key={catName}
@@ -655,7 +662,7 @@ export default function Navbar({
 
                 {categoriesList.map((catName, idx) => {
                   const isExpanded = mobileExpandedCat === catName;
-                  const subs = categoryMap[catName] || [];
+                  const subs = activeCategoryMap[catName] || [];
 
                   return (
                     <div key={catName} className="border-b border-white/10 pb-2.5">

@@ -12,8 +12,24 @@ export default function Footer() {
   const { info, freeShipText, region } = useRegion();
   const containerRef = useRef<HTMLDivElement>(null);
   const mounted = useCartHydrated();
+  const [availableCategories, setAvailableCategories] = useState<string[] | null>(null);
   const [timeIST, setTimeIST] = useState('16:00:00');
   const [timeCET, setTimeCET] = useState('12:30:00');
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/categories', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (alive && data?.categories && typeof data.categories === 'object') {
+          setAvailableCategories(Object.keys(data.categories).map((k) => k.trim().toLowerCase()));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Live World Clocks
   useEffect(() => {
@@ -134,13 +150,26 @@ export default function Footer() {
               PRODUCT CATEGORIES
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm font-semibold tracking-tight uppercase">
-              {['Formal & Casual Belts', 'Wallets & Cardholders', 'Travel Duffels & Bags', 'Pure Leather Jackets', 'Handcrafted Shoes'].map((item) => (
-                <li key={item}>
+              {[
+                { label: 'Formal & Casual Belts', category: 'full-grain belts' },
+                { label: 'Wallets & Cardholders', category: 'wallets & carry' },
+                { label: 'Travel Duffels & Bags', category: 'wallets & carry' },
+                { label: 'Pure Leather Jackets', category: 'outerwear atelier' },
+                { label: 'Handcrafted Shoes', category: 'welted footwear', regionalOptional: true },
+              ]
+                .filter((entry) => {
+                  if (!entry.regionalOptional) return true;
+                  if (region === 'IN') return true;
+                  if (region === 'GLOBAL') return availableCategories?.includes(entry.category) ?? false;
+                  return false;
+                })
+                .map((entry) => (
+                <li key={entry.label}>
                   <Link
                     href="/products"
                     className="group inline-flex items-center gap-1 text-neutral-300 hover:text-white transition-colors"
                   >
-                    <span>{item}</span>
+                    <span>{entry.label}</span>
                     <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
                   </Link>
                 </li>
