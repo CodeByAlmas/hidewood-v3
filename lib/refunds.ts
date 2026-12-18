@@ -6,6 +6,14 @@ import { addEvent, lockOrder, note, toMinor } from './orderCore';
 import { issueCreditNote } from './invoice';
 import { alertAdmin, notifyRefund } from './notify/events';
 import { money, orderLabel } from './format';
+import {
+  buildOrderRefundIdempotencyKey,
+  buildRetryRefundGatewayKey,
+  buildStrayRefundIdempotencyKey,
+  isStrayRefundKey,
+  toRazorpayRefundIdempotencyKey,
+  type RefundKeyScope,
+} from './refundKey';
 
 /**
  * Refunds.
@@ -17,7 +25,7 @@ import { money, orderLabel } from './format';
  *  - Gateway answers 'processed' immediately or later via webhook; both end in finalizeRefund().
  *  - COD orders are refunded MANUALLY (bank/UPI transfer) only after cash has been collected (`paidAt != null`).
  */
-const isStray = (r: { idempotencyKey: string }) => r.idempotencyKey.startsWith('stray:');
+const isStray = (r: { idempotencyKey: string }) => isStrayRefundKey(r.idempotencyKey);
 
 export type RefundResult = { ok: true; refund: Refund } | { ok: false; error: string; refund?: Refund };
 
@@ -67,6 +75,17 @@ async function reconcileFailedGatewayRefund(
       where: { orderId: refund.orderId, gatewayRefundId: { not: null }, NOT: { id: refund.id } },
       select: { gatewayRefundId: true },
     });
+    const priorRetries = await prisma.orderEvent.count({
+      where: { orderId: refund.orderId, dedupeKey: { startsWith: `refund-retry:${refund.id}:` } },
+    });
+    const candidateKeys = new Set<string>([
+      refund.idempotencyKey,
+      toRazorpayRefundIdempotencyKey(refund.idempotencyKey),
+    ]);
+    for (let seq = 1; seq <= priorRetries; seq++) {
+      candidateKeys.add(`${refund.idempotencyKey}:retry:${seq}`);
+      candidateKeys.add(buildRetryRefundGatewayKey(refund.idempotencyKey, seq));
+    }
     const attachedIds = new Set(otherAttached.map((x) => x.gatewayRefundId!));
     const targetMinor = toMinor(refund.amount);
 
@@ -78,7 +97,7 @@ async function reconcileFailedGatewayRefund(
           id: gw.id,
           amount: gw.amount,
           status: String(gw.status || '').toLowerCase(),
-          keyMatch: gw.notes?.refundKey === refund.idempotencyKey,
+          keyMatch: typeof gw.notes?.refundKey === 'string' && candidateKeys.has(gw.notes.refundKey),
           createdAtMs: typeof gw.created_at === 'number' ? gw.created_at * 1000 : null,
         });
       }
@@ -89,7 +108,7 @@ async function reconcileFailedGatewayRefund(
           id: gw.id,
           amount: gw.amount,
           status: String(gw.status || '').toLowerCase(),
-          keyMatch: gw.metadata?.refundKey === refund.idempotencyKey,
+          keyMatch: typeof gw.metadata?.refundKey === 'string' && candidateKeys.has(gw.metadata.refundKey),
           createdAtMs: typeof gw.created === 'number' ? gw.created * 1000 : null,
         });
       }
@@ -182,7 +201,7 @@ export async function createRefund(p: {
     }
 
     // Reuse an existing unresolved FAILED row for the same return/amount when p.key is omitted so retries stay idempotent.
-    let key = p.key;
+    let key = p.key ? toRazorpayRefundIdempotencyKey(p.key) : undefined;
     if (!key) {
       const matchingFailed = refunds.find(
         (r) =>
@@ -195,7 +214,14 @@ export async function createRefund(p: {
         key = matchingFailed.idempotencyKey;
       } else {
         const activeCount = refunds.filter((r) => r.status !== 'FAILED' && !isStray(r)).length;
-        key = `refund:${o.id}:${p.returnId || 'order'}:${amount}:${activeCount}`;
+        const scope: RefundKeyScope = p.returnId ? 'return' : amount === capMinor && activeCount === 0 ? 'full' : 'partial';
+        key = buildOrderRefundIdempotencyKey({
+          orderId: o.id,
+          scope,
+          returnId: p.returnId ?? null,
+          amountMinor: amount,
+          activeCount,
+        });
       }
     }
 
@@ -279,7 +305,10 @@ export async function createRefund(p: {
       where: { orderId: prep.order.id, dedupeKey: { startsWith: `refund-retry:${target.id}:` } },
     });
     const retrySeq = priorRetries + 1;
-    const gwKey = rec.kind === 'CONFIRMED_FAILED' ? `${target.idempotencyKey}:retry:${retrySeq}` : target.idempotencyKey;
+    const gwKey =
+      rec.kind === 'CONFIRMED_FAILED'
+        ? buildRetryRefundGatewayKey(target.idempotencyKey, retrySeq)
+        : toRazorpayRefundIdempotencyKey(target.idempotencyKey);
 
     const retryPrep = await prisma.$transaction(async (tx) => {
       const o = await lockOrder(tx, prep.order.id);
@@ -500,7 +529,7 @@ export async function refundStrayPayment(p: {
   currency: string;
   reason: string;
 }): Promise<'REFUNDED' | 'NEEDS_MANUAL'> {
-  const key = `stray:${p.paymentId}`;
+  const key = buildStrayRefundIdempotencyKey(p.paymentId);
   let refund = await prisma.refund.findUnique({ where: { idempotencyKey: key } });
   if (!refund) {
     try {

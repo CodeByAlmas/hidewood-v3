@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { requireEnv } from '../config';
 import { GLOBAL_CURRENCIES } from '../currency';
+import { isValidRazorpayRefundIdempotencyKey } from '../refundKey';
 
 const API = 'https://api.razorpay.com/v1';
 const SUPPORTED_RAZORPAY_CURRENCIES = new Set(['INR', ...GLOBAL_CURRENCIES]);
@@ -76,8 +77,11 @@ export interface RazorpayRefund {
 }
 
 /** Refunds a captured payment. Omit amountMinor for a full refund. The idempotency key makes a retried call safe. */
-export const refundRazorpayPayment = (paymentId: string, amountMinor?: number, idempotencyKey?: string) =>
-  rzp<RazorpayRefund>(`/payments/${encodeURIComponent(paymentId)}/refund`, {
+export const refundRazorpayPayment = (paymentId: string, amountMinor?: number, idempotencyKey?: string) => {
+  if (idempotencyKey !== undefined && !isValidRazorpayRefundIdempotencyKey(idempotencyKey)) {
+    throw new Error('Invalid Razorpay refund idempotency key format');
+  }
+  return rzp<RazorpayRefund>(`/payments/${encodeURIComponent(paymentId)}/refund`, {
     method: 'POST',
     headers: idempotencyKey ? { 'X-Refund-Idempotency': idempotencyKey } : undefined,
     body: JSON.stringify({
@@ -86,6 +90,7 @@ export const refundRazorpayPayment = (paymentId: string, amountMinor?: number, i
       ...(idempotencyKey ? { notes: { refundKey: idempotencyKey } } : {}),
     }),
   });
+};
 
 /** Lists refunds recorded on a captured payment (used to reconcile timed-out refund attempts before retrying). */
 export const fetchRazorpayPaymentRefunds = (paymentId: string) =>

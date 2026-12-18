@@ -427,8 +427,10 @@ async function main() {
 
     world.rzpRefundFail = true;
     await assert.rejects(() => refundReturn(ret.id, { by: 'ADMIN' }));
-    const failedRow = await prisma.refund.findUniqueOrThrow({ where: { idempotencyKey: `refund:return:${ret.id}` } });
+    const { buildReturnRefundIdempotencyKey } = await import('@/lib/refundKey');
+    const failedRow = await prisma.refund.findUniqueOrThrow({ where: { idempotencyKey: buildReturnRefundIdempotencyKey(ret.id) } });
     assert.equal(failedRow.status, 'FAILED');
+    assert.match(failedRow.idempotencyKey, /^[A-Za-z0-9_-]{10,64}$/);
 
     world.rzpRefundFail = false;
     const retried = await refundReturn(ret.id, { by: 'ADMIN' });

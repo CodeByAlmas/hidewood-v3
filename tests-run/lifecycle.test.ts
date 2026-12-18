@@ -307,7 +307,7 @@ async function main() {
     assert.equal(s.refundedAmount, 1100);
     assert.equal(s.status, 'CRAFTING'); // partially refunded orders stay live (not REFUNDED)
     assert.equal(world.rzpRefunds.length, 2);
-    assert.ok(world.rzpRefunds.every((r) => r.key && r.key.startsWith('refund:')));
+    assert.ok(world.rzpRefunds.every((r) => r.key && /^[A-Za-z0-9_-]{10,64}$/.test(r.key) && r.key.startsWith('refund_part_')));
     const rest = await createRefund({ orderId: o.id, reason: 'Rest', initiatedBy: 'ADMIN' });
     assert.equal(rest.ok, true);
     const end = await fresh(o.id);
@@ -366,6 +366,7 @@ async function main() {
     const r = await createRefund({ orderId: o.id, reason: 'Customer request', initiatedBy: 'ADMIN' });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(world.rzpRefunds.length, 1);
+    assert.match(world.rzpRefunds[0].key || '', /^refund_full_[a-f0-9]{32}$/);
     assert.equal(world.rzpRefunds[0].amount, Math.round(o.totalAmount * 100));
     assert.equal((await fresh(o.id)).status, 'REFUNDED');
   });
@@ -573,6 +574,31 @@ async function main() {
     assert.equal(s.refundNeeded, false);
     const attDone = await call(adminOrdersGet as any, `/api/admin/orders?q=${encodeURIComponent(user.email)}&attention=1`, { admin: true });
     assert.equal(attDone.body.total, 0);
+  });
+
+  await test('Phase C.3.6: legacy colon-delimited FAILED refund maps to valid Razorpay key on retry without 400 rejection', async () => {
+    const { o } = await paidCom({ priceUsd: 68 });
+    const legacyKey = `refund:${o.id}:order:${Math.round(o.totalAmount * 100)}:0`;
+    await prisma.refund.create({
+      data: {
+        orderId: o.id,
+        amount: o.totalAmount,
+        currency: o.currency,
+        gateway: 'RAZORPAY',
+        status: 'FAILED',
+        reason: 'Legacy colon failure',
+        initiatedBy: 'CUSTOMER',
+        idempotencyKey: legacyKey,
+        failureReason: 'Razorpay 400: The idempotency key must only contain alphanumeric characters, underscores, and hyphens.',
+      },
+    });
+    const retry = await createRefund({ orderId: o.id, reason: 'Post-fix retry', initiatedBy: 'ADMIN' });
+    assert.equal(retry.ok, true, JSON.stringify(retry));
+    assert.equal(world.rzpRefunds.length, 1);
+    assert.match(world.rzpRefunds[0].key || '', /^refund_leg_[a-f0-9]{32}$/);
+    const after = await fresh(o.id);
+    assert.equal(after.status, 'REFUNDED');
+    assert.equal(after.refunds[0].idempotencyKey, legacyKey);
   });
 
   await test('MED-04 & MED-05: unpaid COD RTO cannot create MANUAL_DUE refund; direct RTO_DELIVERED transitions RTO, increments codFailures, and restocks once', async () => {

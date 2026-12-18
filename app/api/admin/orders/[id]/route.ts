@@ -7,6 +7,7 @@ import { orderLabel } from '@/lib/format';
 import { cancelOrder } from '@/lib/orders';
 import { cancelShipment, manualShip, shipOrder, applyTrackingUpdate } from '@/lib/shipping';
 import { createRefund } from '@/lib/refunds';
+import { isStrayRefundKey } from '@/lib/refundKey';
 import { acceptReviewedPayment, addAdminNote, markManualRefundPaid } from '@/lib/adminOps';
 import { toMinor } from '@/lib/orderCore';
 import { issueInvoice } from '@/lib/invoice';
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   });
   if (!o) return fail('Order not found', 404);
 
-  const committed = o.refunds.filter((r) => r.status !== 'FAILED' && !r.idempotencyKey.startsWith('stray:')).reduce((s, r) => s + toMinor(r.amount), 0);
+  const committed = o.refunds.filter((r) => r.status !== 'FAILED' && !isStrayRefundKey(r.idempotencyKey)).reduce((s, r) => s + toMinor(r.amount), 0);
   const refundableMinor = Math.max(0, toMinor(o.totalAmount) - committed);
   const refundOk = refundableMinor > 0 && ((o.paymentMethod === 'ONLINE' && !!o.paymentId) || (o.paymentMethod === 'COD' && Boolean(o.paidAt)));
   const hasOrderInvoice = o.invoices.some((inv) => inv.kind === 'TAX_INVOICE' || inv.kind === 'EXPORT_INVOICE');

@@ -3,6 +3,7 @@ import { config } from './config';
 import { addEvent, lockOrder, toMinor } from './orderCore';
 import { releaseStock } from './stock';
 import { createRefund } from './refunds';
+import { buildReturnRefundIdempotencyKey } from './refundKey';
 import { notifyReturn } from './notify/events';
 import { returnDeadline } from './orders';
 
@@ -139,7 +140,7 @@ export async function refundReturn(returnId: string, opts: { amountMinor?: numbe
   const base = await returnRefundValueMinor(returnId);
   const order = await prisma.order.findUnique({ where: { id: r.orderId }, select: { shippingFee: true } });
   const amount = Math.min(opts.amountMinor ?? base + (opts.includeShipping && order ? toMinor(order.shippingFee) : 0), base + (order ? toMinor(order.shippingFee) : 0));
-  const res = await createRefund({ orderId: r.orderId, amountMinor: amount, reason: `Return ${returnId}`, initiatedBy: opts.by, returnId, key: `refund:return:${returnId}` });
+  const res = await createRefund({ orderId: r.orderId, amountMinor: amount, reason: `Return ${returnId}`, initiatedBy: opts.by, returnId, key: buildReturnRefundIdempotencyKey(returnId) });
   if (!res.ok) throw new ReturnError(res.error, 409);
   return res.refund;
 }

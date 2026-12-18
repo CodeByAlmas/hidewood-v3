@@ -118,6 +118,9 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
       if (world.rzpRefundFail) return jres({ error: { description: 'refund rejected' } }, 400);
       const pid = decodeURIComponent(rf[1]);
       const key = headers['x-refund-idempotency'];
+      if (key && !/^[A-Za-z0-9_-]{10,64}$/.test(key)) {
+        return jres({ error: { description: 'The idempotency key must only contain alphanumeric characters, underscores, and hyphens.' } }, 400);
+      }
       const dup = key ? world.rzpRefunds.find((r) => r.key === key) : undefined;
       if (dup) {
         if (world.rzpRefundTimeout) return jres({ error: { description: 'gateway response timed out' } }, 504);

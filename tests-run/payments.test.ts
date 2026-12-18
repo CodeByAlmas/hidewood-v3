@@ -160,34 +160,53 @@ async function main() {
     assert.equal((await orderStatus(o.id)).body.status, 'PAYMENT_REVIEW');
   });
   await test('customer pays after the 36-minute hold expired: item still there => order revived; item sold out meanwhile => told "refunding", money returned automatically', async () => {
+    const earliestPending = await prisma.order.findFirst({
+      where: { status: 'PENDING', paymentMethod: 'ONLINE', expiresAt: { not: null } },
+      orderBy: { expiresAt: 'asc' },
+      select: { expiresAt: true },
+    });
+    const isolatedExpiredAt = (offsetMs: number) =>
+      new Date((earliestPending?.expiresAt ? Math.min(earliestPending.expiresAt.getTime(), Date.now()) : Date.now()) - offsetMs);
+
     const p1 = await mkProduct({ price: 800, pool: 3 });
     const u1 = await mkUser();
     const o1 = await placeInOrder(u1, p1);
-    await prisma.order.update({ where: { id: o1.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
-    await expireStaleOrders();
-    assert.equal((await fresh(o1.id)).status, 'CANCELLED');
-    const pay1 = pid();
-    gatewayHas(rzpPayment(o1, pay1));
-    const r1 = await verify(o1, pay1);
-    assert.equal(r1.body.status, 'PAID', JSON.stringify(r1.body));
-    assert.equal((await fresh(o1.id)).status, 'PAID');
-    assert.equal(await stockOf(p1.id), 2);
-
     const p2 = await mkProduct({ price: 800, pool: 1 });
     const u2 = await mkUser();
     const o2 = await placeInOrder(u2, p2);
-    await prisma.order.update({ where: { id: o2.id }, data: { expiresAt: new Date(Date.now() - 10 * 60_000) } });
-    await expireStaleOrders();
-    await placeInOrder(await mkUser(), p2); // someone else grabs the last unit
-    assert.equal(await stockOf(p2.id), 0);
-    const pay2 = pid();
-    gatewayHas(rzpPayment(o2, pay2));
-    const r2 = await verify(o2, pay2);
-    assert.equal(r2.status, 200);
-    assert.equal(r2.body.status, 'REFUNDING', 'must NOT say PAID: ' + JSON.stringify(r2.body));
-    assert.equal(world.rzpRefunds.filter((r) => r.payment_id === pay2).length, 1, 'refund issued automatically');
-    assert.notEqual((await fresh(o2.id)).status, 'PAID');
-    assert.equal(await stockOf(p2.id), 0, 'stock not oversold');
+    const u3 = await mkUser();
+    let o3Id: string | null = null;
+    try {
+      await prisma.order.update({ where: { id: o1.id }, data: { expiresAt: isolatedExpiredAt(20 * 60_000) } });
+      await expireStaleOrders();
+      assert.equal((await fresh(o1.id)).status, 'CANCELLED');
+      const pay1 = pid();
+      gatewayHas(rzpPayment(o1, pay1));
+      const r1 = await verify(o1, pay1);
+      assert.equal(r1.body.status, 'PAID', JSON.stringify(r1.body));
+      assert.equal((await fresh(o1.id)).status, 'PAID');
+      assert.equal(await stockOf(p1.id), 2);
+
+      await prisma.order.update({ where: { id: o2.id }, data: { expiresAt: isolatedExpiredAt(10 * 60_000) } });
+      await expireStaleOrders();
+      assert.equal((await fresh(o2.id)).status, 'CANCELLED');
+      const o3 = await placeInOrder(u3, p2); // someone else grabs the last unit
+      o3Id = o3.id;
+      assert.equal(await stockOf(p2.id), 0);
+      const pay2 = pid();
+      gatewayHas(rzpPayment(o2, pay2));
+      const r2 = await verify(o2, pay2);
+      assert.equal(r2.status, 200);
+      assert.equal(r2.body.status, 'REFUNDING', 'must NOT say PAID: ' + JSON.stringify(r2.body));
+      assert.equal(world.rzpRefunds.filter((r) => r.payment_id === pay2).length, 1, 'refund issued automatically');
+      assert.notEqual((await fresh(o2.id)).status, 'PAID');
+      assert.equal(await stockOf(p2.id), 0, 'stock not oversold');
+    } finally {
+      const createdOrderIds = [o1.id, o2.id, ...(o3Id ? [o3Id] : [])];
+      await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } });
+      await prisma.product.deleteMany({ where: { id: { in: [p1.id, p2.id] } } });
+      await prisma.user.deleteMany({ where: { id: { in: [u1.id, u2.id, u3.id] } } });
+    }
   });
 
   section('Input checks and abuse');
