@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { runMaintenance } from '@/lib/maintenance';
+import { resolveCronSecret, runMaintenance } from '@/lib/maintenance';
 import { safeEqual } from '@/lib/security';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
@@ -12,15 +12,19 @@ export const maxDuration = 60;
  * external pinger (cron-job.org, GitHub Actions) with the same header. Without the secret nobody can run it.
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || secret.length < 16) return NextResponse.json({ error: 'CRON_SECRET is not configured' }, { status: 503 });
+  const secret = resolveCronSecret();
+  if (!secret) {
+    return NextResponse.json({ error: 'CRON_SECRET is not configured' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
   const auth = req.headers.get('authorization') || '';
-  if (!safeEqual(auth, `Bearer ${secret}`)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!safeEqual(auth, `Bearer ${secret}`)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
+  }
   const result = await runMaintenance();
   // one fixed row, overwritten every run: the admin "System" page shows when the scheduler last ran
   const meta = result as unknown as Prisma.InputJsonValue;
   await prisma.auditLog
     .upsert({ where: { id: 'cron:last' }, create: { id: 'cron:last', actor: 'system', action: 'cron.run', meta }, update: { createdAt: new Date(), meta } })
     .catch(() => {});
-  return NextResponse.json({ ok: true, at: new Date().toISOString(), result });
+  return NextResponse.json({ ok: true, at: new Date().toISOString(), result }, { headers: { 'Cache-Control': 'no-store' } });
 }

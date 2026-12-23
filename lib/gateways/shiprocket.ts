@@ -1,4 +1,4 @@
-import { requireEnv } from '../config';
+import { sanitizeProviderError } from '../notify/providers';
 
 /**
  * Shiprocket (India / domestic) adapter. Endpoints follow Shiprocket's public API:
@@ -8,21 +8,67 @@ import { requireEnv } from '../config';
  * because Shiprocket's cross-border API needs a separately activated account.
  */
 const BASE = 'https://apiv2.shiprocket.in/v1/external';
+const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
+const PIN_RE = /^[1-9][0-9]{5}$/;
+const safeHttpUrl = (v: unknown): string | null => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return /^https?:\/\/[^\s<>"']+$/i.test(s) ? s : null;
+};
 
 let cached: { token: string; expires: number } | null = null;
+let inFlightToken: Promise<string> | null = null;
+
+export function resetShiprocketTokenCache() {
+  cached = null;
+  inFlightToken = null;
+}
+
+function readCredentials(): { email: string; password: string } {
+  const email = (process.env.SHIPROCKET_EMAIL || '').trim();
+  const password = (process.env.SHIPROCKET_PASSWORD || '').trim();
+  if (!email || !EMAIL_RE.test(email)) throw new Error('SHIPROCKET_EMAIL is missing or invalid');
+  if (!password) throw new Error('SHIPROCKET_PASSWORD is not configured');
+  return { email, password };
+}
 
 async function getToken(force = false): Promise<string> {
+  if (force) cached = null;
   if (!force && cached && cached.expires > Date.now()) return cached.token;
-  const res = await fetch(`${BASE}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: requireEnv('SHIPROCKET_EMAIL'), password: requireEnv('SHIPROCKET_PASSWORD') }),
-    cache: 'no-store',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.token) throw new Error('Shiprocket login failed');
-  cached = { token: data.token, expires: Date.now() + 8 * 24 * 3600 * 1000 }; // tokens last 10 days
-  return data.token;
+  if (inFlightToken) return inFlightToken;
+
+  inFlightToken = (async () => {
+    const creds = readCredentials();
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 15_000);
+    try {
+      const res = await fetch(`${BASE}/auth/login`, {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: creds.email, password: creds.password }),
+        cache: 'no-store',
+      });
+      const rawText = await res.text().catch(() => '');
+      let data: { token?: unknown; message?: unknown } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { token?: unknown; message?: unknown }) : {};
+      } catch {}
+      const tok = typeof data.token === 'string' ? data.token.trim() : '';
+      if (!res.ok || !tok) {
+        const msg = sanitizeProviderError(String(data.message || rawText || 'authentication failed'))
+          .split(creds.password).join('[redacted]')
+          .split(creds.email).join('[redacted-email]');
+        throw new Error(`Shiprocket login failed (${res.status}): ${msg}`);
+      }
+      cached = { token: tok, expires: Date.now() + 8 * 24 * 3600 * 1000 }; // tokens last 10 days
+      return tok;
+    } finally {
+      clearTimeout(t);
+      inFlightToken = null;
+    }
+  })();
+
+  return inFlightToken;
 }
 
 async function sr<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
@@ -36,17 +82,28 @@ async function sr<T>(path: string, init?: RequestInit, retried = false): Promise
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init?.headers || {}) },
       cache: 'no-store',
     });
-    if (res.status === 401 && !retried) return sr<T>(path, init, true); // token expired: log in again once
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`Shiprocket ${res.status}: ${data?.message || 'request failed'}`);
+    if (res.status === 401 && !retried) return sr<T>(path, init, true); // bounded single token refresh on 401
+    const rawText = await res.text().catch(() => '');
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {}
+    if (!res.ok) {
+      const msg = sanitizeProviderError(String(data?.message || rawText || 'request failed')).split(token).join('[redacted-token]');
+      throw new Error(`Shiprocket ${res.status}: ${msg}`);
+    }
     return data as T;
   } finally {
     clearTimeout(t);
   }
 }
 
-export const shiprocketConfigured = () =>
-  Boolean(process.env.SHIPROCKET_EMAIL && process.env.SHIPROCKET_PASSWORD && process.env.SHIPROCKET_PICKUP_LOCATION);
+export const shiprocketConfigured = () => {
+  const email = (process.env.SHIPROCKET_EMAIL || '').trim();
+  const pass = (process.env.SHIPROCKET_PASSWORD || '').trim();
+  const loc = (process.env.SHIPROCKET_PICKUP_LOCATION || '').trim();
+  return Boolean(email && EMAIL_RE.test(email) && pass && loc);
+};
 
 export interface Serviceability {
   serviceable: boolean;
@@ -56,11 +113,12 @@ export interface Serviceability {
 
 /** Deliverability / COD / estimated delivery for a PIN code. Returns null if Shiprocket is not configured or unreachable. */
 export async function serviceability(deliveryPincode: string, cod: boolean, weightKg = 0.6): Promise<Serviceability | null> {
-  if (!shiprocketConfigured() || !process.env.SHIPROCKET_PICKUP_PINCODE) return null;
+  const pickupPin = (process.env.SHIPROCKET_PICKUP_PINCODE || '').trim();
+  if (!shiprocketConfigured() || !PIN_RE.test(pickupPin) || !PIN_RE.test((deliveryPincode || '').trim())) return null;
   try {
     const q = new URLSearchParams({
-      pickup_postcode: process.env.SHIPROCKET_PICKUP_PINCODE,
-      delivery_postcode: deliveryPincode,
+      pickup_postcode: pickupPin,
+      delivery_postcode: deliveryPincode.trim(),
       weight: String(weightKg),
       cod: cod ? '1' : '0',
     });
@@ -98,6 +156,8 @@ export interface ShipOrder {
 }
 
 export async function createDomesticOrder(o: ShipOrder) {
+  const pickupLocation = (process.env.SHIPROCKET_PICKUP_LOCATION || '').trim();
+  if (!pickupLocation) throw new Error('SHIPROCKET_PICKUP_LOCATION is not configured');
   const a = o.shippingAddr || {};
   const [first, ...rest] = String(o.customerName || a.name || 'Customer').split(' ');
   const date = new Date(o.createdAt.getTime() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
@@ -106,7 +166,7 @@ export async function createDomesticOrder(o: ShipOrder) {
     body: JSON.stringify({
       order_id: o.label,
       order_date: date,
-      pickup_location: requireEnv('SHIPROCKET_PICKUP_LOCATION'),
+      pickup_location: pickupLocation,
       billing_customer_name: first,
       billing_last_name: rest.join(' ') || '.',
       billing_address: a.address,
@@ -135,10 +195,11 @@ export async function createDomesticOrder(o: ShipOrder) {
 export async function assignAwb(shipmentId: string | number) {
   const r = await sr<any>('/courier/assign/awb', { method: 'POST', body: JSON.stringify({ shipment_id: Number(shipmentId) }) });
   const d = r?.response?.data;
-  if (r?.awb_assign_status === 0 || !d?.awb_code) {
-    throw new Error(`Shiprocket could not assign a courier: ${d?.awb_assignment_error || r?.message || 'no courier available'}`);
+  const awb = typeof d?.awb_code === 'string' || typeof d?.awb_code === 'number' ? String(d.awb_code).trim() : '';
+  if (r?.awb_assign_status === 0 || !awb) {
+    throw new Error(`Shiprocket could not assign a courier: ${sanitizeProviderError(String(d?.awb_assignment_error || r?.message || 'no courier available'))}`);
   }
-  return { awb: String(d.awb_code), courier: String(d.courier_name || ''), courierId: d.courier_company_id as number | undefined };
+  return { awb, courier: typeof d?.courier_name === 'string' ? d.courier_name.trim() : '', courierId: d?.courier_company_id as number | undefined };
 }
 
 export const schedulePickup = (shipmentId: string | number) =>
@@ -146,7 +207,7 @@ export const schedulePickup = (shipmentId: string | number) =>
 
 export async function generateLabel(shipmentId: string | number): Promise<string | null> {
   const r = await sr<any>('/courier/generate/label', { method: 'POST', body: JSON.stringify({ shipment_id: [Number(shipmentId)] }) });
-  return r?.label_url ?? null;
+  return safeHttpUrl(r?.label_url);
 }
 
 export const cancelShiprocketOrder = (srOrderId: string | number) =>
@@ -156,5 +217,5 @@ export async function trackAwb(awb: string) {
   const r = await sr<any>(`/courier/track/awb/${encodeURIComponent(awb)}`);
   const t = r?.tracking_data;
   const status: string | undefined = t?.shipment_track?.[0]?.current_status || t?.shipment_track_activities?.[0]?.['sr-status-label'];
-  return { status: status || null, etd: (t?.etd as string) || null, trackUrl: (t?.track_url as string) || null };
+  return { status: typeof status === 'string' && status.trim() ? status.trim() : null, etd: (t?.etd as string) || null, trackUrl: safeHttpUrl(t?.track_url) };
 }

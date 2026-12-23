@@ -5,8 +5,8 @@ import { indianPhoneSchema } from '@/lib/validate';
 import { issueOtp, OTP_RESEND_COOLDOWN_SEC } from '@/lib/auth/otp';
 import { getUserFromRequest } from '@/lib/auth/session';
 import { rateLimit, clientIp } from '@/lib/rateLimit';
-import { verifyTurnstile } from '@/lib/turnstile';
-import { sendOtpSms } from '@/lib/notify/providers';
+import { requestHost, verifyTurnstile } from '@/lib/turnstile';
+import { sanitizeProviderError, sendOtpSms } from '@/lib/notify/providers';
 import { getRegion } from '@/lib/region';
 import { config } from '@/lib/config';
 
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   if (!(await rateLimit(`cod-otp:ip:${ip}`, 15, 3600_000)) || !(await rateLimit(`cod-otp:user:${user.id}`, 6, 3600_000)) || !(await rateLimit(`cod-otp:phone:${phone}`, 5, 3600_000))) {
     return NextResponse.json({ error: 'Too many codes requested. Please try again in an hour.' }, { status: 429 });
   }
-  if (!(await verifyTurnstile(turnstileToken, ip))) {
+  if (!(await verifyTurnstile(turnstileToken, { ip, expectedHost: requestHost(req.headers), expectedAction: 'cod_otp' }))) {
     return NextResponse.json({ error: 'Please complete the security check and try again.', captcha: true }, { status: 400 });
   }
   if (user.codBlocked || user.codFailures >= config.codMaxFailures) {
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     try {
       await sendOtpSms(phone, issued.code);
     } catch (e: any) {
-      console.error('OTP SMS failed', e?.message || e);
+      console.error('OTP SMS failed', sanitizeProviderError(String(e?.message || e), { otp: issued.code }));
       await prisma.otpChallenge.update({ where: { id: issued.id }, data: { consumedAt: new Date() } }).catch(() => {});
       return NextResponse.json({ error: 'We could not send the SMS right now. Please try again, or pay online.' }, { status: 503 });
     }

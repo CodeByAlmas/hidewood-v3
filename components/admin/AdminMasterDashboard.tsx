@@ -335,6 +335,9 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
     setTimeout(() => setSaveBanner(false), 2200);
   };
 
+  const ALLOWED_UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  const MAX_CLIENT_UPLOAD_BYTES = 3 * 1024 * 1024;
+
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     onSuccess: (cloudUrl: string) => void
@@ -346,8 +349,24 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
 
     try {
       for (const file of Array.from(files)) {
+        if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+          alert('Unsupported file type. Upload a JPEG, PNG, WebP, or GIF image (SVG is not allowed).');
+          continue;
+        }
+        if (file.size <= 0) {
+          alert('Selected file is empty.');
+          continue;
+        }
+        if (file.size > MAX_CLIENT_UPLOAD_BYTES) {
+          alert('Image exceeds the 3 MB upload limit. Please compress or resize before uploading.');
+          continue;
+        }
         await new Promise<void>((resolve) => {
           const reader = new FileReader();
+          reader.onerror = () => {
+            alert('Could not read the selected image file.');
+            resolve();
+          };
           reader.onloadend = async () => {
             if (typeof reader.result === 'string') {
               try {
@@ -356,12 +375,24 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                   headers: getAdminHeaders(),
                   body: JSON.stringify({ image: reader.result }),
                 });
-                const data = await res.json();
-                if (data.url) {
+                const text = await res.text().catch(() => '');
+                let data: { url?: string; error?: string } = {};
+                if (text) {
+                  try {
+                    data = JSON.parse(text);
+                  } catch {
+                    data = {};
+                  }
+                }
+                if (res.ok && typeof data.url === 'string' && data.url) {
                   onSuccess(data.url);
                   triggerSaveToast('Image Uploaded to Cloudinary');
                 } else {
-                  alert('Image upload failed: ' + (data.error || 'Server error'));
+                  const fallbackMsg =
+                    res.status === 413
+                      ? 'Image exceeds the 3 MB upload limit.'
+                      : 'Server error';
+                  alert('Image upload failed: ' + (data.error || fallbackMsg));
                 }
               } catch (err) {
                 console.error(err);
@@ -2101,7 +2132,7 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                         <span>Upload File</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
                           disabled={isUploading}
                           onChange={(e) => handleFileUpload(e, (url) => setFormCoverPrimary(url))}
                           className="hidden"
@@ -2139,7 +2170,7 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                         <span>Upload File</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
                           disabled={isUploading}
                           onChange={(e) => handleFileUpload(e, (url) => setFormCoverHover(url))}
                           className="hidden"
@@ -2197,7 +2228,7 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                     )}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       multiple
                       disabled={isUploading}
                       onChange={(e) => handleFileUpload(e, (cloudUrl) => setFormImages((prev) => [...prev, cloudUrl]))}
@@ -2423,7 +2454,7 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                             )}
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/jpeg,image/png,image/webp,image/gif"
                               multiple
                               disabled={isUploading}
                               onChange={(e) => handleFileUpload(e, (cloudUrl) => setNewColorImagesList((prev) => [...prev, cloudUrl]))}
@@ -2640,7 +2671,7 @@ export default function AdminMasterDashboard({ onLogout }: { onLogout: () => voi
                     <span>Upload Image</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       disabled={isUploading}
                       onChange={(e) => handleFileUpload(e, (url) => setComboImage(url))}
                       className="hidden"

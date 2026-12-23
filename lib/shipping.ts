@@ -5,12 +5,17 @@ import { addEvent, lockOrder } from './orderCore';
 import { releaseOrderResources } from './orders';
 import { issueInvoice } from './invoice';
 import { alertAdmin, notifyDelivered, notifyShipped } from './notify/events';
+import { sanitizeProviderError } from './notify/providers';
 import { config } from './config';
 import { assignAwb, cancelShiprocketOrder, createDomesticOrder, generateLabel, schedulePickup, shiprocketConfigured, trackAwb } from './gateways/shiprocket';
 
 export type ShipResult = { ok: true; awb: string | null; courier: string | null; labelUrl?: string | null } | { ok: false; error: string; step: string };
 
 const trackingLink = (awb: string) => `https://shiprocket.co/tracking/${encodeURIComponent(awb)}`;
+const safeHttpUrl = (v: unknown): string | null => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return /^https?:\/\/[^\s<>"']+$/i.test(s) ? s : null;
+};
 
 /**
  * Admin clicks "Ship": claims the order (so the customer can no longer cancel), books it with Shiprocket, assigns a courier (AWB),
@@ -34,8 +39,11 @@ export async function shipOrder(orderId: string): Promise<ShipResult> {
   const claimed = await prisma.$transaction(async (tx) => {
     const o = await lockOrder(tx, orderId);
     if (!o) return { error: 'Order not found.' } as const;
-    if (o.region !== 'IN') return { error: 'International orders are shipped from the Shiprocket international panel - use "Manual shipment" and enter the courier + tracking number.' } as const;
+    if (o.region !== 'IN' || o.shippingCountry !== 'IN' || o.currency !== 'INR') {
+      return { error: 'International orders are shipped from the Shiprocket international panel - use "Manual shipment" and enter the courier + tracking number.' } as const;
+    }
     if (!['PAID', 'COD_PLACED', 'CRAFTING'].includes(o.status)) return { error: `An order that is ${o.status} cannot be shipped.` } as const;
+    if (o.awb && !o.shiprocketOrderId) return { error: 'This order already has manual tracking details assigned.' } as const;
     const lockAt = lockTimestamp(o.shiprocketStatus);
     const busy = typeof o.shiprocketStatus === 'string' && o.shiprocketStatus.startsWith(LOCK) && Number.isFinite(lockAt) && Date.now() - lockAt < LOCK_MS;
     if (busy) return { error: 'This order is already being booked with the courier. Wait a few seconds, then refresh.' } as const;
@@ -85,14 +93,14 @@ export async function shipOrder(orderId: string): Promise<ShipResult> {
       await addEvent(prisma, o.id, 'AWB', `Booked with ${a.courier || 'our courier partner'}`, { detail: `Tracking number ${a.awb}`, dedupeKey: `awb:${a.awb}` });
     }
 
-    // 3. Pickup + label (best effort: the admin can retry these from the Shiprocket panel)
+    // 3. Pickup + label (best effort: require explicit confirmation from Shiprocket before marking pickupOk)
     let labelUrl: string | null = null;
     let pickupOk = false;
     await schedulePickup(o.shiprocketShipmentId!)
       .then((res) => {
-        if (!res || res.pickup_status === 1 || res.Status === true) pickupOk = true;
+        if (res && (res.pickup_status === 1 || res.Status === true)) pickupOk = true;
       })
-      .catch((e) => console.error('pickup scheduling failed', e?.message));
+      .catch((e) => console.error('pickup scheduling failed', sanitizeProviderError(String(e?.message || e))));
     labelUrl = await generateLabel(o.shiprocketShipmentId!).catch(() => null);
 
     // 4. Invoice + e-mail (defer "shipped" mail to PICKED_UP webhook if pickup scheduling failed)
@@ -100,8 +108,25 @@ export async function shipOrder(orderId: string): Promise<ShipResult> {
     if (pickupOk) await notifyShipped(o.id);
     return { ok: true, awb: o.awb, courier: o.courier, labelUrl };
   } catch (e: any) {
-    console.error('shipOrder failed', orderId, e?.message);
-    return { ok: false, step: 'shiprocket', error: String(e?.message || e) };
+    const rawMsg = String(e?.message || e);
+    const safeMsg = sanitizeProviderError(rawMsg);
+    const ambiguousCreate = !o.shiprocketOrderId && /abort|timed?\s*out|timeout/i.test(rawMsg);
+    console.error('shipOrder failed', orderId, safeMsg);
+    if (ambiguousCreate) {
+      await addEvent(
+        prisma,
+        orderId,
+        'SHIPROCKET_TIMEOUT',
+        'Shiprocket order creation timed out',
+        { detail: 'Verify whether the order exists in Shiprocket before retrying to avoid duplicate shipments.', visible: false }
+      ).catch(() => {});
+      return {
+        ok: false,
+        step: 'shiprocket',
+        error: 'Shiprocket timed out while creating the shipment. Verify in Shiprocket dashboard before retrying to avoid duplicate shipments.',
+      };
+    }
+    return { ok: false, step: 'shiprocket', error: safeMsg };
   } finally {
     // Release only the exact booking lock we acquired so a slow hung request never unlocks a newer worker.
     await prisma.order
@@ -112,10 +137,19 @@ export async function shipOrder(orderId: string): Promise<ShipResult> {
 
 /** For international orders, or when the Shiprocket API is down: the admin enters courier + tracking number by hand. */
 export async function manualShip(orderId: string, d: { courier: string; awb: string; trackingUrl?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const customUrl = d.trackingUrl ? safeHttpUrl(d.trackingUrl) : null;
+  if (d.trackingUrl && !customUrl) {
+    return { ok: false, error: 'Tracking link must start with http:// or https://' };
+  }
   const res = await prisma.$transaction(async (tx) => {
     const o = await lockOrder(tx, orderId);
     if (!o) return { error: 'Order not found.' } as const;
     if (!['PAID', 'COD_PLACED', 'CRAFTING'].includes(o.status)) return { error: `An order that is ${o.status} cannot be shipped.` } as const;
+    if (o.awb || o.shiprocketOrderId) return { error: 'This order already has shipment or tracking details.' } as const;
+    const lockAt = lockTimestamp(o.shiprocketStatus);
+    if (typeof o.shiprocketStatus === 'string' && o.shiprocketStatus.startsWith(LOCK) && Number.isFinite(lockAt) && Date.now() - lockAt < LOCK_MS) {
+      return { error: 'Courier booking is already in progress for this order. Please refresh and try again.' } as const;
+    }
     await tx.order.update({
       where: { id: o.id },
       data: {
@@ -123,7 +157,7 @@ export async function manualShip(orderId: string, d: { courier: string; awb: str
         courier: d.courier.slice(0, 80),
         awb: d.awb.slice(0, 60),
         trackingNumber: d.awb.slice(0, 60),
-        trackingUrl: d.trackingUrl || trackingLink(d.awb),
+        trackingUrl: customUrl || trackingLink(d.awb),
         shippedAt: new Date(),
         expiresAt: null,
       },
@@ -139,9 +173,15 @@ export async function manualShip(orderId: string, d: { courier: string; awb: str
 
 /** Best-effort: tells Shiprocket the shipment is cancelled (used when an admin cancels an order that was already booked). */
 export async function cancelShipment(orderId: string) {
-  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { shiprocketOrderId: true } });
-  if (o?.shiprocketOrderId && shiprocketConfigured()) {
-    await cancelShiprocketOrder(o.shiprocketOrderId).catch((e) => console.error('Shiprocket cancel failed', e?.message));
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { shiprocketOrderId: true, shiprocketStatus: true } });
+  if (!o?.shiprocketOrderId || o.shiprocketStatus === 'CANCELLED' || !shiprocketConfigured()) return;
+  try {
+    await cancelShiprocketOrder(o.shiprocketOrderId);
+    await prisma.order
+      .updateMany({ where: { id: orderId, shiprocketOrderId: o.shiprocketOrderId }, data: { shiprocketStatus: 'CANCELLED' } })
+      .catch(() => {});
+  } catch (e: any) {
+    console.error('Shiprocket cancel failed', sanitizeProviderError(String(e?.message || e)));
   }
 }
 
@@ -196,6 +236,15 @@ export async function applyTrackingUpdate(u: {
   const result = await prisma.$transaction(async (tx) => {
     const o = await lockOrder(tx, found.id);
     if (!o) return null;
+    if (['PENDING', 'PAYMENT_REVIEW', 'CANCELLED', 'REFUNDED'].includes(o.status)) {
+      return { id: o.id, outcome: 'IGNORED' as const, fx: {} as { notify?: 'DELIVERED' | 'SHIPPED'; alert?: string[] } };
+    }
+    if (o.status === 'DELIVERED' && ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'OTHER'].includes(kind)) {
+      return { id: o.id, outcome: 'IGNORED' as const, fx: {} as { notify?: 'DELIVERED' | 'SHIPPED'; alert?: string[] } };
+    }
+    if (o.status === 'RTO' && ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'OTHER'].includes(kind)) {
+      return { id: o.id, outcome: 'IGNORED' as const, fx: {} as { notify?: 'DELIVERED' | 'SHIPPED'; alert?: string[] } };
+    }
     await tx.order.update({ where: { id: o.id }, data: { shiprocketStatus: label } });
     const key = `trk:${kind}:${label.toLowerCase()}`;
     const title = TITLES[kind] ?? label;
@@ -248,9 +297,10 @@ export async function applyTrackingUpdate(u: {
     } else {
       await addEvent(tx, o.id, 'TRACK', label, { visible: false, dedupeKey: key, at });
     }
-    return { id: o.id, fx };
+    return { id: o.id, outcome: 'APPLIED' as const, fx };
   });
   if (!result) return 'NOT_FOUND';
+  if (result.outcome === 'IGNORED') return 'IGNORED';
   if (result.fx.notify === 'SHIPPED') await notifyShipped(result.id).catch(() => {});
   if (result.fx.notify === 'DELIVERED') await notifyDelivered(result.id).catch(() => {});
   if (result.fx.alert) await alertAdmin('Shipment update needs attention', result.fx.alert, `trk-alert:${result.id}:${kind}`).catch(() => {});
@@ -276,7 +326,7 @@ export async function syncTracking(limit = 25) {
       }
       await prisma.order.update({ where: { id: r.id }, data: { updatedAt: new Date() } });
     } catch (e: any) {
-      console.error('tracking sync failed', r.awb, e?.message);
+      console.error('tracking sync failed', r.awb, sanitizeProviderError(String(e?.message || e)));
     }
   }
   return { checked: rows.length, updated };

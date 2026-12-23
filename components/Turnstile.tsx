@@ -44,10 +44,12 @@ export default function Turnstile({
   siteKey,
   onToken,
   resetSignal = 0,
+  action,
 }: {
   siteKey: string | null | undefined;
   onToken: (token: string | null) => void;
   resetSignal?: number;
+  action?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | null>(null);
@@ -65,6 +67,7 @@ export default function Turnstile({
         widget.current = window.turnstile.render(box.current, {
           sitekey: siteKey,
           theme: 'light',
+          ...(action ? { action } : {}),
           callback: (t: string) => cb.current(t),
           'expired-callback': () => cb.current(null),
           'error-callback': () => cb.current(null),
@@ -80,7 +83,7 @@ export default function Turnstile({
       }
       widget.current = null;
     };
-  }, [siteKey]);
+  }, [siteKey, action]);
 
   useEffect(() => {
     if (resetSignal > 0 && widget.current && window.turnstile) {

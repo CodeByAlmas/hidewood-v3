@@ -7,6 +7,7 @@ import { serializeJsonLd } from '@/lib/format';
 import { motion, useInView } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useRegion } from '@/context/RegionContext';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { convertUsdForDisplay } from '@/lib/storefrontRegion';
 
 export interface ComboItem {
@@ -28,6 +29,8 @@ function ComboCard({ combo }: { combo: ComboItem }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
 
+  const cardImage = optimizeCloudinaryUrl(combo.image, { preset: 'card' });
+  const cardFallback = combo.fallbackImage ? optimizeCloudinaryUrl(combo.fallbackImage, { preset: 'card' }) : '/belt-macro.png';
   const convertedUsd = convertUsdForDisplay(combo.priceUsd, currency, info?.rates);
   const priceBadge =
     region === 'IN'
@@ -51,10 +54,10 @@ function ComboCard({ combo }: { combo: ComboItem }) {
             className="absolute inset-0 w-full h-full will-change-transform"
           >
             <img
-              src={combo.image}
+              src={cardImage}
               alt={combo.title}
               loading="lazy"
-              onError={imgFallback(combo.fallbackImage || '/belt-macro.png')}
+              onError={imgFallback(cardFallback)}
               className="w-full h-full object-cover pointer-events-none transition-transform duration-700 ease-[0.16,1,0.3,1] group-hover:scale-105"
             />
           </motion.div>

@@ -127,7 +127,7 @@ export default function CodVerify({
 
       {step === 'idle' ? (
         <>
-          <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} />
+          <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} action="cod_otp" />
           <button
             type="button"
             onClick={send}
@@ -157,7 +157,7 @@ export default function CodVerify({
             }}
             className="w-full border border-black/20 px-3 py-3 text-xl tracking-[0.5em] text-center font-mono font-bold focus:outline-none focus:border-black bg-white"
           />
-          <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} />
+          <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} action="cod_otp" />
           <div className="flex items-center justify-between text-[11px] font-mono">
             <button type="button" onClick={() => code.length === 6 && verify(code)} disabled={busy || code.length !== 6} className="underline underline-offset-2 disabled:text-neutral-400 disabled:no-underline cursor-pointer">
               {busy ? 'Checking...' : 'Verify code'}

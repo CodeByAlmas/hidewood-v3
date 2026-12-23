@@ -13,16 +13,88 @@ jobs:
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           CRON_URL: ${{ vars.HIDEWOOD_CRON_URL }}
+          CRON_ENV: ${{ vars.HIDEWOOD_CRON_ENV }}
         run: |
-          if [ -z "$CRON_SECRET" ] || [ -z "$CRON_URL" ]; then
-            echo "CRON_SECRET or HIDEWOOD_CRON_URL is not configured; skipping safely."
-            exit 0
+          set -euo pipefail
+
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::CRON_SECRET secret is not configured."
+            exit 1
           fi
-          status=$(curl -sS -o /tmp/cron_resp.json -w "%{http_code}" \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            "$CRON_URL")
-          echo "Maintenance endpoint HTTP status: $status"
+
+          if [[ "$CRON_SECRET" =~ [[:space:]\"\\] ]]; then
+            echo "::error::CRON_SECRET contains invalid whitespace or quote characters."
+            exit 1
+          fi
+
+          if [ "${#CRON_SECRET}" -lt 16 ]; then
+            echo "::error::CRON_SECRET must be at least 16 characters."
+            exit 1
+          fi
+
+          if [ -z "${CRON_URL:-}" ]; then
+            echo "::error::HIDEWOOD_CRON_URL repository variable is not configured."
+            exit 1
+          fi
+
+          if [[ ! "$CRON_URL" =~ ^https://([a-z0-9.-]+)/api/cron/maintenance$ ]]; then
+            echo "::error::HIDEWOOD_CRON_URL must match https://<allowed-host>/api/cron/maintenance."
+            exit 1
+          fi
+
+          target_host="${BASH_REMATCH[1]}"
+          target_env="${CRON_ENV:-}"
+
+          case "$target_env" in
+            "")
+              case "$target_host" in
+                hidewood.in|www.hidewood.in|hidewood.com|www.hidewood.com|hidewood-v3-staging-git-staging-codebyalmas-projects.vercel.app|hidewood-v3-staging.vercel.app|hidewood-v3-global-qa.vercel.app) ;;
+                *)
+                  echo "::error::Refusing HIDEWOOD_CRON_URL host '$target_host' (not in allowed Hidewood hosts)."
+                  exit 1
+                  ;;
+              esac
+              ;;
+            production)
+              case "$target_host" in
+                hidewood.in|www.hidewood.in|hidewood.com|www.hidewood.com) ;;
+                *)
+                  echo "::error::HIDEWOOD_CRON_ENV=production forbids target host '$target_host'."
+                  exit 1
+                  ;;
+              esac
+              ;;
+            staging)
+              case "$target_host" in
+                hidewood-v3-staging-git-staging-codebyalmas-projects.vercel.app|hidewood-v3-staging.vercel.app) ;;
+                *)
+                  echo "::error::HIDEWOOD_CRON_ENV=staging forbids target host '$target_host'."
+                  exit 1
+                  ;;
+              esac
+              ;;
+            global-qa)
+              case "$target_host" in
+                hidewood-v3-global-qa.vercel.app) ;;
+                *)
+                  echo "::error::HIDEWOOD_CRON_ENV=global-qa forbids target host '$target_host'."
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error::Invalid HIDEWOOD_CRON_ENV '$target_env' (expected production, staging, global-qa, or unset)."
+              exit 1
+              ;;
+          esac
+
+          resp_file=$(mktemp)
+          trap 'rm -f "$resp_file"' EXIT
+
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$CRON_SECRET" | \
+            curl -sS --max-time 65 -K - -o "$resp_file" -w "%{http_code}" "$CRON_URL")
+          echo "Maintenance cron target=$target_host http_status=$status"
           if [ "$status" -ne 200 ]; then
-            echo "Maintenance cron call failed with status $status"
+            echo "::error::Maintenance cron request failed with HTTP $status."
             exit 1
           fi

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth/session';
-import { turnstileEnabled } from '@/lib/turnstile';
+import { turnstileConfigured, turnstileSiteKey } from '@/lib/turnstile';
 import { config } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   try {
     const user = await getUserFromRequest(req);
-    const captcha = turnstileEnabled() ? process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null : null;
+    const captcha = turnstileConfigured() ? turnstileSiteKey() : null;
     if (!user) return NextResponse.json({ user: null, captchaSiteKey: captcha });
     const phones = await prisma.verifiedPhone.findMany({ where: { userId: user.id }, select: { phone: true } });
     return NextResponse.json({

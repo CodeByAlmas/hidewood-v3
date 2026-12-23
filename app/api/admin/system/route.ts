@@ -6,11 +6,12 @@ import { adminConfigured } from '@/lib/adminAuth';
 import { getAdminBasePath } from '@/lib/adminRoute';
 import { audit } from '@/lib/audit';
 import { fxStatus, refreshFxRates, resetFxCache } from '@/lib/fx';
-import { runMaintenance } from '@/lib/maintenance';
+import { runMaintenance, resolveCronSecret } from '@/lib/maintenance';
 import { processOutbox } from '@/lib/notify/outbox';
-import { emailProviderName, smsProviderName } from '@/lib/notify/providers';
+import { emailProviderName, emailSenderConfigured, inspectSmsConfig } from '@/lib/notify/providers';
+import { inspectCloudinaryConfig } from '@/lib/cloudinary';
 import { shiprocketConfigured } from '@/lib/gateways/shiprocket';
-import { turnstileEnabled } from '@/lib/turnstile';
+import { turnstileConfigured } from '@/lib/turnstile';
 import { config } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,12 @@ type Check = { id: string; label: string; ok: boolean; required: boolean; hint: 
 function readiness(): Check[] {
   const c = (id: string, label: string, okay: boolean, required: boolean, hint: string): Check => ({ id, label, ok: okay, required, hint });
   const siteOk = (u: string) => /^https:\/\//.test(u) && !/localhost/.test(u);
+  const smsDiag = inspectSmsConfig();
+  const cldDiag = inspectCloudinaryConfig();
+  const cldOk = cldDiag.ok && cldDiag.configured;
+  const cldHint = !cldDiag.ok
+    ? 'CLOUDINARY_* configuration is missing or invalid (no spaces or special chars in cloud name/keys)'
+    : 'CLOUDINARY_* keys';
   return [
     c('db', 'Database URL', has('DATABASE_URL'), true, 'DATABASE_URL (Neon pooled connection string)'),
     c('secret', 'APP_SECRET (32+ chars)', (process.env.APP_SECRET || '').length >= 32, true, 'Random 48+ character string. Used to sign OTPs and sessions.'),
@@ -37,11 +44,11 @@ function readiness(): Check[] {
     c('stripe-wh', 'Stripe webhook secret (legacy fallback, optional)', has('STRIPE_WEBHOOK_SECRET'), false, 'Dashboard → Webhooks → /api/webhook/stripe (optional for historical Stripe orders)'),
     c('shiprocket', 'Shiprocket (domestic shipping)', shiprocketConfigured() && has('SHIPROCKET_PICKUP_PINCODE'), true, 'SHIPROCKET_EMAIL / PASSWORD (API user) / PICKUP_LOCATION / PICKUP_PINCODE'),
     c('shiprocket-wh', 'Shiprocket tracking webhook token', has('SHIPROCKET_WEBHOOK_TOKEN'), false, 'SHIPROCKET_WEBHOOK_TOKEN → webhook URL /api/webhook/courier. Without it tracking is polled every cron run.'),
-    c('email', `E-mail sending (${emailProviderName()})`, emailProviderName() === 'resend' && has('EMAIL_FROM'), true, 'RESEND_API_KEY and EMAIL_FROM (a verified sender). Login codes and order mails need this.'),
-    c('sms', `SMS sending (${smsProviderName()})`, smsProviderName() !== 'console', config.codEnabled, 'SMS_PROVIDER=msg91 (+ MSG91_AUTH_KEY, MSG91_OTP_TEMPLATE_ID) or twilio. Cash on Delivery needs a phone OTP.'),
-    c('turnstile', 'Bot protection (Turnstile)', turnstileEnabled() && has('NEXT_PUBLIC_TURNSTILE_SITE_KEY'), false, 'TURNSTILE_SECRET_KEY + NEXT_PUBLIC_TURNSTILE_SITE_KEY. Strongly recommended: stops SMS-pumping and OTP spam.'),
-    c('cron', 'Scheduler secret', (process.env.CRON_SECRET || '').length >= 16, true, 'CRON_SECRET (16+ chars) and a scheduler calling /api/cron/maintenance every 5-10 minutes'),
-    c('cloudinary', 'Image uploads (Cloudinary)', has('CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME'), false, 'CLOUDINARY_* keys'),
+    c('email', `E-mail sending (${emailProviderName()})`, emailProviderName() === 'resend' && emailSenderConfigured(), true, 'RESEND_API_KEY and EMAIL_FROM (a verified sender). Login codes and order mails need this.'),
+    c('sms', smsDiag.label, smsDiag.ok, config.codEnabled, 'SMS_PROVIDER=msg91 (+ MSG91_AUTH_KEY, MSG91_OTP_TEMPLATE_ID) or twilio. Cash on Delivery needs a phone OTP.'),
+    c('turnstile', 'Bot protection (Turnstile)', turnstileConfigured(), false, 'TURNSTILE_SECRET_KEY + NEXT_PUBLIC_TURNSTILE_SITE_KEY. Strongly recommended: stops SMS-pumping and OTP spam.'),
+    c('cron', 'Scheduler secret', Boolean(resolveCronSecret()), true, 'CRON_SECRET (16+ non-whitespace chars) and a scheduler calling /api/cron/maintenance every 5-10 minutes'),
+    c('cloudinary', 'Image uploads (Cloudinary)', cldOk, false, cldHint),
     c('gst', 'Seller GST details', has('SELLER_GSTIN', 'SELLER_ADDRESS') && Boolean(config.seller.stateCode), true, 'SELLER_GSTIN, SELLER_LEGAL_NAME, SELLER_ADDRESS, SELLER_STATE_CODE. Printed on every invoice.'),
     c('export', 'Export details (IEC / LUT)', has('SELLER_IEC'), false, 'SELLER_IEC and SELLER_LUT_ARN are printed on export invoices for the .com store'),
     c('support', 'Support + grievance contact', has('SUPPORT_EMAIL', 'GRIEVANCE_OFFICER_NAME'), true, 'SUPPORT_EMAIL, SUPPORT_PHONE, GRIEVANCE_OFFICER_NAME (legally required for Indian e-commerce)'),

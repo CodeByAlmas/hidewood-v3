@@ -9,6 +9,7 @@ import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@/lib/storefrontRegion';
 
 export interface Product {
@@ -65,8 +66,8 @@ function ProductItem({
   const { isFavorite, addFavorite, removeFavorite } = useFavoriteStore();
   const isFav = isFavorite(prod.id);
 
-  const primaryImg = prod.coverPrimary || prod.images?.[0] || '/belt-macro.png';
-  const hoverImg = prod.coverHover || prod.images?.[1] || primaryImg;
+  const primaryImg = optimizeCloudinaryUrl(prod.coverPrimary || prod.images?.[0] || '/belt-macro.png', { preset: 'card' });
+  const hoverImg = optimizeCloudinaryUrl(prod.coverHover || prod.images?.[1] || primaryImg, { preset: 'card' });
   const hasSecondary = hoverImg !== primaryImg;
   const regionAvailable = isAvailableInRegion(prod, region);
   const quickSize = pickQuickAddSize(prod.sizes, prod.availability);

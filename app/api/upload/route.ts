@@ -1,104 +1,101 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { v2 as cloudinary } from 'cloudinary';
 import { z } from 'zod';
 import { adminGate, ipOf } from '@/lib/adminApi';
 import { audit } from '@/lib/audit';
-
-cloudinary.config({
-  cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import {
+  ALLOWED_UPLOAD_FOLDER,
+  MAX_RAW_BODY_BYTES,
+  inspectCloudinaryConfig,
+  sanitizeCloudinaryError,
+  uploadImageToCloudinary,
+  validateBase64ImagePayload,
+  validateCloudinaryUploadResult,
+} from '@/lib/cloudinary';
 
 export const dynamic = 'force-dynamic';
 
-const uploadSchema = z.object({
-  image: z.string().min(1, 'No valid image provided'),
-});
-
-function hasValidImageMagic(kind: string, buf: Buffer): boolean {
-  if (buf.length < 12) return false;
-  if (kind === 'png') {
-    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
-  }
-  if (kind === 'jpeg' || kind === 'jpg') {
-    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  }
-  if (kind === 'gif') {
-    return buf.subarray(0, 4).toString('ascii') === 'GIF8';
-  }
-  if (kind === 'webp') {
-    return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
-  }
-  return false;
-}
-
-function cloudinaryEnvReady(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim() &&
-    process.env.CLOUDINARY_API_KEY?.trim() &&
-    process.env.CLOUDINARY_API_SECRET?.trim()
-  );
-}
+const uploadSchema = z
+  .object({
+    image: z.string().min(1, 'No valid image provided'),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
+  let creds: { cloudName: string; apiKey: string; apiSecret: string } | undefined;
   try {
     const g = await adminGate(req);
     if (g) return g;
 
-    if (process.env.NODE_ENV === 'production' && !cloudinaryEnvReady()) {
-      return NextResponse.json({ error: 'Image upload service is not configured.' }, { status: 503 });
+    const cfg = inspectCloudinaryConfig();
+    if (!cfg.ok) {
+      return NextResponse.json({ error: cfg.error }, { status: 503 });
+    }
+    if (cfg.configured) creds = cfg.creds;
+
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_RAW_BODY_BYTES) {
+        return NextResponse.json(
+          { error: 'Image exceeds the 3 MB server upload limit. Please compress or resize the photo before uploading.' },
+          { status: 413 }
+        );
+      }
     }
 
-    const raw = await req.json().catch(() => null);
-    const parsed = uploadSchema.safeParse(raw);
+    const rawText = await req.text().catch(() => '');
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_RAW_BODY_BYTES) {
+      return NextResponse.json(
+        { error: 'Image exceeds the 3 MB server upload limit. Please compress or resize the photo before uploading.' },
+        { status: 413 }
+      );
+    }
+
+    let rawJson: unknown = null;
+    try {
+      rawJson = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON upload payload.' }, { status: 400 });
+    }
+
+    const parsed = uploadSchema.safeParse(rawJson);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid upload payload.' }, { status: 400 });
     }
-    const { image } = parsed.data;
 
-    // Security check: restrict to standard base64 image payload, verify decoded magic bytes, & approx 8MB limit
-    const match = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(image);
-    if (!match || image.length > 10 * 1024 * 1024) {
-      return NextResponse.json({ error: 'Invalid image format or file size exceeds 8MB limit.' }, { status: 400 });
-    }
-    const decoded = Buffer.from(match[2], 'base64');
-    if (!hasValidImageMagic(match[1], decoded)) {
-      return NextResponse.json({ error: 'Uploaded file contents do not match declared image format.' }, { status: 400 });
+    const imgCheck = validateBase64ImagePayload(parsed.data.image);
+    if (!imgCheck.ok) {
+      return NextResponse.json({ error: imgCheck.error }, { status: imgCheck.status });
     }
 
-    if (cloudinaryEnvReady()) {
-      cloudinary.config({
-        cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-        api_key: process.env.CLOUDINARY_API_KEY,
-        api_secret: process.env.CLOUDINARY_API_SECRET,
-      });
+    const uploadResponse = await uploadImageToCloudinary(parsed.data.image, creds);
+    const verified = validateCloudinaryUploadResult(uploadResponse);
+    if (!verified.ok) {
+      return NextResponse.json({ error: verified.error }, { status: 502 });
     }
-
-    const uploadResponse = await cloudinary.uploader.upload(image, {
-      folder: 'hidewood-catalog',
-      resource_type: 'image',
-    });
 
     await audit(
       'admin',
       'media.upload',
       'Media',
-      typeof uploadResponse.public_id === 'string' ? uploadResponse.public_id : undefined,
+      verified.publicId ?? undefined,
       {
-        folder: 'hidewood-catalog',
-        format: typeof uploadResponse.format === 'string' ? uploadResponse.format : match[1],
-        bytes: typeof uploadResponse.bytes === 'number' ? uploadResponse.bytes : null,
+        folder: ALLOWED_UPLOAD_FOLDER,
+        format: verified.format ?? imgCheck.format,
+        bytes: verified.bytes ?? imgCheck.bytes,
+        width: imgCheck.width,
+        height: imgCheck.height,
       },
       ipOf(req)
     );
 
-    return NextResponse.json({ url: uploadResponse.secure_url }, { status: 200 });
+    return NextResponse.json({ url: verified.secureUrl }, { status: 200 });
   } catch (error: unknown) {
-    console.error('Cloudinary upload error:', error instanceof Error ? error.message : 'Unknown error');
+    const isTimeout = error instanceof Error && error.name === 'UploadTimeoutError';
+    console.error('Cloudinary upload error:', sanitizeCloudinaryError(error, creds));
     return NextResponse.json(
-      { error: 'Image upload failed' },
-      { status: 500 }
+      { error: isTimeout ? 'Image upload timed out. Please retry.' : 'Image upload failed' },
+      { status: isTimeout ? 504 : 502 }
     );
   }
 }

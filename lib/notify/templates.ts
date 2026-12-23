@@ -29,9 +29,14 @@ export interface Mail {
 }
 
 const BRAND = config.appName;
+const safeHttpUrl = (raw: string | null | undefined): string | null => {
+  const s = String(raw || '').trim();
+  return /^https?:\/\/[^\s<>"']+$/i.test(s) ? s : null;
+};
 const orderUrl = (o: MailOrder) => `${siteUrl((o.region === 'IN' ? 'IN' : 'GLOBAL') as Region)}/account/orders/${o.id}`;
 
 function layout(preheader: string, title: string, inner: string, cta?: { label: string; href: string }) {
+  const safeHref = cta ? safeHttpUrl(cta.href) : null;
   return `<!doctype html><html><body style="margin:0;background:#f4efe8;font-family:Helvetica,Arial,sans-serif;color:#2b1d14">
 <span style="display:none;opacity:0;height:0;overflow:hidden">${esc(preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4efe8;padding:24px 12px"><tr><td align="center">
@@ -39,7 +44,7 @@ function layout(preheader: string, title: string, inner: string, cta?: { label: 
 <tr><td style="padding:28px 32px 8px;font-family:Georgia,serif;font-size:22px;letter-spacing:3px;text-transform:uppercase">${esc(BRAND)}</td></tr>
 <tr><td style="padding:8px 32px 0;font-family:Georgia,serif;font-size:24px;line-height:1.3">${esc(title)}</td></tr>
 <tr><td style="padding:16px 32px 8px;font-size:15px;line-height:1.6">${inner}</td></tr>
-${cta ? `<tr><td style="padding:12px 32px 24px"><a href="${esc(cta.href)}" style="display:inline-block;background:#2b1d14;color:#ffffff;text-decoration:none;padding:13px 26px;font-size:13px;letter-spacing:2px;text-transform:uppercase">${esc(cta.label)}</a></td></tr>` : ''}
+${safeHref && cta ? `<tr><td style="padding:12px 32px 24px"><a href="${esc(safeHref)}" style="display:inline-block;background:#2b1d14;color:#ffffff;text-decoration:none;padding:13px 26px;font-size:13px;letter-spacing:2px;text-transform:uppercase">${esc(cta.label)}</a></td></tr>` : ''}
 <tr><td style="padding:20px 32px 28px;border-top:1px solid #efe6da;font-size:12px;color:#7a6a5c;line-height:1.6">
 Need help? ${config.seller.email ? `Write to <a href="mailto:${esc(config.seller.email)}" style="color:#7a6a5c">${esc(config.seller.email)}</a>.` : 'Reply to this e-mail.'}<br>${esc(config.seller.name)}</td></tr>
 </table></td></tr></table></body></html>`;
@@ -98,7 +103,7 @@ export function orderPlacedEmail(o: MailOrder): Mail {
 }
 
 export function orderShippedEmail(o: MailOrder): Mail {
-  const track = o.trackingUrl || orderUrl(o);
+  const track = safeHttpUrl(o.trackingUrl) || orderUrl(o);
   return {
     subject: `Your ${BRAND} order ${orderLabel(o.orderNumber)} has shipped`,
     text: `Good news - your order ${orderLabel(o.orderNumber)} is on its way.\n${o.courier ? `Courier: ${o.courier}\n` : ''}${o.awb ? `Tracking number: ${o.awb}\n` : ''}Track it: ${track}\nOrder details & invoice: ${orderUrl(o)}`,

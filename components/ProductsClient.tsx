@@ -23,6 +23,7 @@ import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
 import { serializeJsonLd } from '@/lib/format';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@/lib/storefrontRegion';
 
 export interface CatalogItem {
@@ -66,8 +67,8 @@ function ShopProductCard({
   const [isHovered, setIsHovered] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
 
-  const primaryImage = prod.coverPrimary || prod.images?.[0] || '/belt-macro.png';
-  const hoverImage = prod.coverHover || prod.images?.[1] || primaryImage;
+  const primaryImage = optimizeCloudinaryUrl(prod.coverPrimary || prod.images?.[0] || '/belt-macro.png', { preset: 'card' });
+  const hoverImage = optimizeCloudinaryUrl(prod.coverHover || prod.images?.[1] || primaryImage, { preset: 'card' });
   const hasSecondary = hoverImage !== primaryImage;
 
   const { isFavorite, addFavorite, removeFavorite } = useFavoriteStore();

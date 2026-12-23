@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { safeEqual } from '@/lib/security';
+import { sanitizeProviderError } from '@/lib/notify/providers';
 import { firstTimeEvent, forgetEvent } from '@/lib/orders';
 import { applyTrackingUpdate } from '@/lib/shipping';
 
@@ -10,6 +11,11 @@ export const dynamic = 'force-dynamic';
  * The URL is deliberately /api/webhook/courier: Shiprocket refuses webhook URLs that contain "shiprocket", "sr", "kartrocket" or "kr".
  * Authenticity: Shiprocket sends the token you configured in the `x-api-key` header; we compare it in constant time.
  */
+function cleanStr(v: unknown, max: number): string {
+  if (typeof v !== 'string' && typeof v !== 'number') return '';
+  return String(v).replace(/[\r\n]+/g, ' ').trim().slice(0, max);
+}
+
 function parseTime(v: unknown): Date | null {
   if (typeof v !== 'string' || !v.trim()) return null;
   const s = v.trim();
@@ -22,25 +28,32 @@ function parseTime(v: unknown): Date | null {
 }
 
 export async function POST(req: Request) {
-  const token = process.env.SHIPROCKET_WEBHOOK_TOKEN;
+  const token = (process.env.SHIPROCKET_WEBHOOK_TOKEN || '').trim();
   if (!token) return NextResponse.json({ error: 'Not configured' }, { status: 503 });
-  if (!safeEqual(req.headers.get('x-api-key') || '', token)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const provided = (req.headers.get('x-api-key') || '').trim();
+  if (!provided || !safeEqual(provided, token)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const body = await req.json().catch(() => null);
-  const list: any[] = Array.isArray(body) ? body : body ? [body] : [];
-  if (list.length === 0 || list.length > 50) return NextResponse.json({ error: 'Bad payload' }, { status: 400 });
+  const list: unknown[] = Array.isArray(body) ? body : body && typeof body === 'object' ? [body] : [];
+  if (list.length === 0 || list.length > 50 || list.some((x) => !x || typeof x !== 'object' || Array.isArray(x))) {
+    return NextResponse.json({ error: 'Bad payload' }, { status: 400 });
+  }
 
-  for (const p of list) {
-    const awb = String(p.awb || p.awb_code || '').slice(0, 60);
-    const status = String(p.current_status || p.shipment_status || '').slice(0, 100);
-    if (!status || (!awb && !p.order_id)) continue;
-    const at = parseTime(p.current_timestamp) || parseTime(p.scans?.[0]?.date);
-    const id = `sr:${awb || p.order_id}:${status}:${p.current_timestamp || ''}`;
+  for (const item of list) {
+    const p = item as Record<string, unknown>;
+    const awb = cleanStr(p.awb ?? p.awb_code, 60);
+    const orderRef = cleanStr(p.order_id, 60);
+    const status = cleanStr(p.current_status ?? p.shipment_status, 100);
+    if (!status || (!awb && !orderRef)) continue;
+    const scans = Array.isArray(p.scans) ? (p.scans as Array<Record<string, unknown>>) : [];
+    const tsRaw = cleanStr(p.current_timestamp ?? scans[0]?.date, 64);
+    const at = parseTime(p.current_timestamp) || parseTime(scans[0]?.date);
+    const id = `sr:${awb || orderRef}:${status}:${tsRaw}`;
     try {
       if (!(await firstTimeEvent(id, 'shiprocket', status))) continue;
-      await applyTrackingUpdate({ awb: awb || null, orderRef: p.order_id ? String(p.order_id) : null, status, at });
+      await applyTrackingUpdate({ awb: awb || null, orderRef: orderRef || null, status, at });
     } catch (e) {
-      console.error('tracking webhook error', e);
+      console.error('tracking webhook error', sanitizeProviderError(String((e as Error)?.message || e)));
       await forgetEvent(id);
       return NextResponse.json({ error: 'Temporary failure' }, { status: 500 });
     }

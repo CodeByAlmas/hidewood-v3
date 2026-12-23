@@ -187,7 +187,7 @@ function LoginForm() {
                 />
               </div>
             </div>
-            <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} />
+            <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} action="login_otp" />
             <button
               type="submit"
               disabled={busy || !email.trim() || (!!captchaSiteKey && !token)}
@@ -229,7 +229,7 @@ function LoginForm() {
               <span>{busy ? 'Checking...' : 'Verify & continue'}</span>
             </button>
 
-            <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} />
+            <Turnstile siteKey={captchaSiteKey} onToken={setToken} resetSignal={captchaReset} action="login_otp" />
 
             <div className="flex items-center justify-between gap-3 text-[11px] font-mono">
               <button type="button" onClick={startOver} className="underline underline-offset-2 text-neutral-600 hover:text-black cursor-pointer">

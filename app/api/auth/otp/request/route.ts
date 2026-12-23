@@ -4,8 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { emailSchema } from '@/lib/validate';
 import { issueOtp, OTP_RESEND_COOLDOWN_SEC } from '@/lib/auth/otp';
 import { rateLimit, clientIp } from '@/lib/rateLimit';
-import { verifyTurnstile } from '@/lib/turnstile';
-import { sendEmail } from '@/lib/notify/providers';
+import { requestHost, verifyTurnstile } from '@/lib/turnstile';
+import { sanitizeProviderError, sendEmail } from '@/lib/notify/providers';
 import { otpEmail } from '@/lib/notify/templates';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Enter a valid e-mail address.' }, { status: 400 });
   const { email, turnstileToken } = parsed.data;
 
-  if (!(await verifyTurnstile(turnstileToken, ip))) {
+  if (!(await verifyTurnstile(turnstileToken, { ip, expectedHost: requestHost(req.headers), expectedAction: 'login_otp' }))) {
     return NextResponse.json({ error: 'Please complete the security check and try again.', captcha: true }, { status: 400 });
   }
   if (!(await rateLimit(`otp-req:email:${email}`, 6, 3600_000))) {
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     try {
       await sendEmail({ to: email, ...otpEmail(issued.code) });
     } catch (e: any) {
-      console.error('OTP e-mail failed', e?.message || e);
+      console.error('OTP e-mail failed', sanitizeProviderError(String(e?.message || e)));
       await prisma.otpChallenge.update({ where: { id: issued.id }, data: { consumedAt: new Date() } }).catch(() => {});
       return NextResponse.json({ error: 'We could not send the e-mail right now. Please try again in a minute.' }, { status: 503 });
     }

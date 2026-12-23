@@ -1,6 +1,6 @@
 import { prisma } from './prisma';
 import { expireStaleOrders } from './orders';
-import { processOutbox, cleanupNotifications } from './notify/outbox';
+import { processOutbox, cleanupNotifications, OUTBOX_DEFAULT_BUDGET_MS } from './notify/outbox';
 import { syncTracking } from './shipping';
 import { refreshFxRates } from './fx';
 import { cleanupOtps } from './auth/otp';
@@ -17,6 +17,12 @@ import { cleanupRateLimits } from './rateLimit';
  */
 const MAINT_LOCK_KEY = 'lock:maintenance';
 const MAINT_LEASE_SECONDS = 110;
+
+/** Shared cron secret validation (trimmed minimum 16 chars) used by both cron endpoint and admin diagnostics. */
+export function resolveCronSecret(raw = process.env.CRON_SECRET): string | null {
+  const secret = (raw || '').trim();
+  return secret.length >= 16 ? secret : null;
+}
 
 async function acquireMaintenanceLock(): Promise<Date | null> {
   const rows = await prisma.$queryRaw<{ resetAt: Date }[]>`
@@ -51,7 +57,7 @@ export async function runMaintenance() {
 
   try {
     await step('orders', () => expireStaleOrders(30));
-    await step('emails', () => processOutbox({ limit: 40 })); // 40 * ~550ms (~22s) stays safely inside maxDuration=60
+    await step('emails', () => processOutbox({ limit: 40, budgetMs: OUTBOX_DEFAULT_BUDGET_MS })); // cumulative budget keeps total run well inside maxDuration=60
     await step('tracking', () => syncTracking(20));
     await step('fx', async () => {
       const newest = await prisma.fxRate.findFirst({ orderBy: { fetchedAt: 'desc' }, select: { fetchedAt: true } });

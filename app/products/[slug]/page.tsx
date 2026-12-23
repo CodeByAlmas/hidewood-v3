@@ -24,6 +24,7 @@ import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
 import { serializeJsonLd } from '@/lib/format';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { hasValidUsdPrice, isAvailableInRegion, regionalizeProductText } from '@/lib/storefrontRegion';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 
@@ -97,8 +98,9 @@ function DesktopGalleryShot({
         className="w-full h-full will-change-transform"
       >
         <img
-          src={src}
+          src={optimizeCloudinaryUrl(src, { preset: 'gallery' })}
           alt={alt}
+          loading={index === 0 ? 'eager' : 'lazy'}
           className="w-full h-full object-cover transition-transform duration-700 ease-[0.16,1,0.3,1] group-hover:scale-105"
           onError={imgFallback('/belt-macro.png')}
         />
@@ -117,8 +119,8 @@ function RelatedProductCard({ prod }: { prod: ProductDetail }) {
   const isInView = useInView(cardRef, { once: true, amount: 0.05 });
   const [isHovered, setIsHovered] = useState(false);
 
-  const primaryImg = prod.coverPrimary || prod.images?.[0] || '/belt-macro.png';
-  const hoverImg = prod.coverHover || prod.images?.[1] || primaryImg;
+  const primaryImg = optimizeCloudinaryUrl(prod.coverPrimary || prod.images?.[0] || '/belt-macro.png', { preset: 'card' });
+  const hoverImg = optimizeCloudinaryUrl(prod.coverHover || prod.images?.[1] || primaryImg, { preset: 'card' });
   const hasSecondary = hoverImg !== primaryImg;
 
   const { isFavorite, addFavorite, removeFavorite } = useFavoriteStore();
@@ -523,11 +525,12 @@ export default function ProductDetailPage({ params }: PageProps) {
                 <div className="relative aspect-square w-full bg-white border border-black/10 overflow-hidden">
                   <motion.img
                     key={activeMobileImage}
-                    src={activeImages[activeMobileImage] || activeImages[0]}
+                    src={optimizeCloudinaryUrl(activeImages[activeMobileImage] || activeImages[0], { preset: 'gallery' })}
                     alt={`${displayName} image ${activeMobileImage + 1}`}
                     initial={{ x: '-101%' }}
                     animate={{ x: '0%' }}
                     transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                    onError={imgFallback('/belt-macro.png')}
                     className="w-full h-full object-cover will-change-transform"
                   />
 
@@ -564,7 +567,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                             : 'border-black/15 opacity-60 hover:opacity-100'
                         }`}
                       >
-                        <img src={img} alt="Thumbnail preview" className="w-full h-full object-cover" />
+                        <img src={optimizeCloudinaryUrl(img, { preset: 'thumb' })} alt="Thumbnail preview" loading="lazy" onError={imgFallback('/belt-macro.png')} className="w-full h-full object-cover" />
                       </button>
                     ))}
                   </div>

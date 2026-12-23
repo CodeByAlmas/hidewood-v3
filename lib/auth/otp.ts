@@ -21,24 +21,28 @@ export async function issueOtp(p: {
   userId?: string | null;
 }): Promise<{ ok: true; code: string; id: string } | { ok: false; retryAfterSec: number }> {
   const scope = p.purpose === 'COD_PHONE' && p.userId ? { target: p.target, purpose: p.purpose, userId: p.userId } : { target: p.target, purpose: p.purpose };
-  const recent = await prisma.otpChallenge.findFirst({
-    where: scope,
-    orderBy: { createdAt: 'desc' },
-    select: { createdAt: true },
-  });
-  if (recent) {
-    const wait = OTP_RESEND_COOLDOWN_SEC * 1000 - (Date.now() - recent.createdAt.getTime());
-    if (wait > 0) return { ok: false, retryAfterSec: Math.ceil(wait / 1000) };
-  }
 
-  const code = randomDigits(6);
-  const id = `otp_${randomToken(12)}`;
-  await prisma.$transaction([
-    prisma.otpChallenge.updateMany({
+  return prisma.$transaction(async (tx) => {
+    // Serialize concurrent OTP requests for the same target & purpose so cooldown and invalidation remain race-free.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'otp:' + p.purpose + ':' + p.target}))`;
+
+    const recent = await tx.otpChallenge.findFirst({
+      where: scope,
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (recent) {
+      const wait = OTP_RESEND_COOLDOWN_SEC * 1000 - (Date.now() - recent.createdAt.getTime());
+      if (wait > 0) return { ok: false, retryAfterSec: Math.ceil(wait / 1000) };
+    }
+
+    const code = randomDigits(6);
+    const id = `otp_${randomToken(12)}`;
+    await tx.otpChallenge.updateMany({
       where: { ...scope, consumedAt: null },
       data: { consumedAt: new Date() },
-    }),
-    prisma.otpChallenge.create({
+    });
+    await tx.otpChallenge.create({
       data: {
         id,
         purpose: p.purpose,
@@ -49,9 +53,9 @@ export async function issueOtp(p: {
         maxAttempts: MAX_ATTEMPTS,
         expiresAt: new Date(Date.now() + OTP_TTL_MS),
       },
-    }),
-  ]);
-  return { ok: true, code, id };
+    });
+    return { ok: true, code, id };
+  });
 }
 
 export type OtpResult =
