@@ -179,7 +179,7 @@ function LoginForm() {
                   autoComplete="email"
                   autoFocus
                   required
-                  maxLength={254}
+                  maxLength={120}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"

@@ -1,5 +1,6 @@
 ﻿const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { loadEnvConfig } = require('@next/env');
 const readline = require('node:readline');
@@ -14,7 +15,31 @@ const allowed = [
   'lifecycle.test.ts',
   'payments.test.ts',
   'extras.test.ts',
+  'globalStorefront.test.ts',
+  'refundKey.test.ts',
+  'testDbGuard.test.ts',
+  'securityHardening.test.ts',
 ];
+
+const EXPECTED_ENDPOINT_HASH = '8d0c4a51f434';
+const EXPECTED_DB_NAME = 'neondb';
+const FORBIDDEN_HASHES = new Set(['dff1c5f893f7', '7666b71d8662']);
+
+function verifyRunnerTestDb(env) {
+  if (env.TEST_DATABASE_CONFIRM !== 'hidewood-test') {
+    throw new Error('Test database confirmation marker missing.');
+  }
+  if (!env.DATABASE_URL) {
+    throw new Error('DATABASE_URL is missing from .env.test.');
+  }
+  const parsed = new URL(env.DATABASE_URL.trim().replace(/^['"]|['"]$/g, ''));
+  const epBase = parsed.hostname.toLowerCase().split('.')[0].replace(/-pooler$/, '');
+  const epHash = crypto.createHash('sha256').update(epBase).digest('hex').slice(0, 12);
+  const dbName = parsed.pathname.replace(/^\//, '');
+  if (FORBIDDEN_HASHES.has(epHash) || epHash !== EXPECTED_ENDPOINT_HASH || dbName !== EXPECTED_DB_NAME) {
+    throw new Error(`Refusing non-test database target (${epHash}/${dbName || 'unknown'}).`);
+  }
+}
 
 async function main() {
   const target = process.argv[2];
@@ -29,13 +54,7 @@ async function main() {
   process.env.NODE_ENV = 'test';
   loadEnvConfig(root, false);
 
-  if (process.env.TEST_DATABASE_CONFIRM !== 'hidewood-test') {
-    throw new Error('Test database confirmation marker missing.');
-  }
-
-  if (!process.env.DATABASE_URL) {
-    throw new Error('DATABASE_URL is missing from .env.test.');
-  }
+  verifyRunnerTestDb(process.env);
 
   if (!process.env.APP_SECRET || !process.env.ADMIN_SESSION_SECRET) {
     throw new Error('Required test secrets are missing.');

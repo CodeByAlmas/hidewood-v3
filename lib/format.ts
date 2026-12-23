@@ -23,6 +23,9 @@ export const esc = (s: unknown) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+/** Escapes `<` so embedded JSON-LD payloads can never break out via `</script>`. */
+export const serializeJsonLd = (data: unknown): string => JSON.stringify(data).replace(/</g, '\\u003c');
+
 export const fmtDate = (d: Date | string, withTime = false) =>
   new Date(d).toLocaleString('en-IN', {
     day: '2-digit',

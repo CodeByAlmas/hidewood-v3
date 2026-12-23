@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     const status = result === 'REVIEW' ? 'REVIEW' : result === 'LATE_REFUNDED' ? 'REFUNDING' : 'PAID';
     return NextResponse.json({ status, orderId: order.id });
   } catch (e) {
-    console.error('Razorpay verify error', e);
+    console.error('Razorpay verify error', (e as Error)?.message || 'verify error');
     // The webhook will still confirm the payment; tell the browser to keep polling the order status
     return NextResponse.json({ status: 'PENDING' }, { status: 202 });
   }

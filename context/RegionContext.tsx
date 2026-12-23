@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { usdToMinor } from '@/lib/currency';
 
 interface RegionInfo {
   region: 'IN' | 'GLOBAL';
@@ -92,8 +93,8 @@ export function RegionProvider({ children }: { children: React.ReactNode }) {
     (p: Priced, qty = 1) => {
       if (!info || info.region === 'IN') return formatMoney(p.price * qty, 'INR');
       if (!p.priceUsd) return null;
-      const rate = info.rates[currency] ?? 1;
-      return formatMoney(p.priceUsd * rate * qty, currency);
+      const unitMinor = usdToMinor(p.priceUsd, currency, info.rates);
+      return formatMoney((unitMinor * qty) / 100, currency);
     },
     [info, currency, formatMoney]
   );

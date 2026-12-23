@@ -21,6 +21,13 @@ export async function PUT(
   }
   const d = parsed.data;
   try {
+    const existing = await prisma.combo.findUnique({ where: { id }, select: { originalPrice: true, comboPrice: true } });
+    if (!existing) return fail('Combo not found', 404);
+    const nextOriginal = d.originalPrice !== undefined ? Number(d.originalPrice) : existing.originalPrice;
+    const nextCombo = d.comboPrice !== undefined ? Number(d.comboPrice) : existing.comboPrice;
+    if (nextCombo > nextOriginal) {
+      return fail('Combo price cannot exceed original price', 400);
+    }
     const combo = await prisma.combo.update({
       where: { id },
       data: {

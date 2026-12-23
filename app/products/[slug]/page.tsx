@@ -20,9 +20,10 @@ import {
   RefreshCw,
   Ruler,
 } from 'lucide-react';
-import { useCartStore } from '@/store/useCartStore';
+import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
+import { serializeJsonLd } from '@/lib/format';
 import { hasValidUsdPrice, isAvailableInRegion, regionalizeProductText } from '@/lib/storefrontRegion';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 
@@ -367,11 +368,14 @@ export default function ProductDetailPage({ params }: PageProps) {
   const handleAddToCart = () => {
     if (!product || purchaseBlocked) return;
 
+    const colorValue = selectedColor || null;
     addItemToCart({
-      id: `${product.slug}::${selectedSize}${selectedColor ? `::${selectedColor}` : ''}`,
-      productKey: product.slug,
+      id: canonicalCartKey(product.id, selectedSize, colorValue),
+      productKey: product.id,
+      slug: product.slug,
+      color: colorValue,
       priceUsd: product.priceUsd ?? null,
-      name: `${formatTitleCase(product.name)}${selectedColor ? ` (${selectedColor})` : ''}`,
+      name: `${formatTitleCase(product.name)}${colorValue ? ` (${colorValue})` : ''}`,
       price: product.price,
       size: selectedSize,
       quantity,
@@ -390,16 +394,16 @@ export default function ProductDetailPage({ params }: PageProps) {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#F8F8F6] flex flex-col items-center justify-center font-mono text-xs text-neutral-500">
+      <main className="min-h-screen bg-[#F8F8F6] flex flex-col items-center justify-center font-mono text-xs text-neutral-500">
         <Loader2 className="w-7 h-7 animate-spin text-black mb-2" />
         <span>Loading Leather Piece...</span>
-      </div>
+      </main>
     );
   }
 
   if (!product) {
     return (
-      <div className="min-h-screen bg-[#F8F8F6] flex flex-col items-center justify-center px-6 pt-28 pb-16 text-center font-mono">
+      <main className="min-h-screen bg-[#F8F8F6] flex flex-col items-center justify-center px-6 pt-28 pb-16 text-center font-mono">
         <meta name="robots" content="noindex" />
         {loadFailed ? (
           <>
@@ -426,7 +430,7 @@ export default function ProductDetailPage({ params }: PageProps) {
             </Link>
           </>
         )}
-      </div>
+      </main>
     );
   }
 
@@ -434,9 +438,9 @@ export default function ProductDetailPage({ params }: PageProps) {
   const activeImages =
     product.images && product.images.length > 0 ? product.images : ['/belt-macro.png'];
 
-  // SEO, AEO & GEO Structured Data (XSS-Safe JSON stringify with </script> escaping)
-  const siteOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const productJsonLd = JSON.stringify({
+  // SEO, AEO & GEO Structured Data (XSS-safe JSON-LD serialization escaping `<`)
+  const siteOrigin = regionInfo?.region === 'IN' ? 'https://hidewood.in' : 'https://hidewood.com';
+  const productJsonLd = serializeJsonLd({
     '@context': 'https://schema.org',
     '@graph': [
       {
@@ -476,7 +480,7 @@ export default function ProductDetailPage({ params }: PageProps) {
         ],
       },
     ],
-  }).replace(/<\/script>/g, '<\\/script>');
+  });
 
   return (
     <>
@@ -485,7 +489,7 @@ export default function ProductDetailPage({ params }: PageProps) {
         dangerouslySetInnerHTML={{ __html: productJsonLd }}
       />
 
-      <div className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-20 sm:pt-24 pb-16 sm:pb-24">
+      <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-20 sm:pt-24 pb-16 sm:pb-24">
         {/* BREADCRUMB */}
         <nav
           aria-label="Breadcrumb Navigation"
@@ -551,6 +555,8 @@ export default function ProductDetailPage({ params }: PageProps) {
                       <button
                         key={idx}
                         type="button"
+                        aria-label={`View image ${idx + 1} of ${activeImages.length}`}
+                        aria-pressed={activeMobileImage === idx}
                         onClick={() => setActiveMobileImage(idx)}
                         className={`relative w-16 h-16 shrink-0 border overflow-hidden bg-white transition-all ${
                           activeMobileImage === idx
@@ -680,6 +686,8 @@ export default function ProductDetailPage({ params }: PageProps) {
                         <button
                           key={col.name}
                           type="button"
+                          aria-label={`Color finish ${col.name}`}
+                          aria-pressed={isChosen}
                           onClick={() => setSelectedColor(col.name)}
                           title={col.name}
                           className={`w-7 h-7 rounded-full border-2 transition-all cursor-pointer flex items-center justify-center ${
@@ -715,7 +723,23 @@ export default function ProductDetailPage({ params }: PageProps) {
 
                 {showSizeGuide && (
                   <div className="mb-3.5 p-3 bg-[#F8F8F6] border border-black/10 text-[11px] font-mono text-neutral-700 leading-relaxed">
-                    Order <strong>2 inches larger</strong> than your trouser waist size (e.g., if your pant waist is 32&quot;, select size 34&quot;).
+                    {/belt/i.test(product.category || '') ? (
+                      <>
+                        Order <strong>2 inches larger</strong> than your trouser waist size (e.g., if your pant waist is 32&quot;, select size 34&quot;).
+                      </>
+                    ) : /shoe|boot|foot|derby|loafer/i.test(product.category || '') ? (
+                      <>
+                        Select your standard UK/India formal footwear size. Between half-sizes or prefer thicker socks? Size up one full step.
+                      </>
+                    ) : /jacket|outerwear/i.test(product.category || '') ? (
+                      <>
+                        Tailored leather fit: select your usual chest size (S=38&quot;, M=40&quot;, L=42&quot;, XL=44&quot;); leather relaxes 5&ndash;8% with wear.
+                      </>
+                    ) : (
+                      <>
+                        Dimensions and carry capacity are listed in the specifications; Free Size pieces come in standard atelier proportions.
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -728,6 +752,7 @@ export default function ProductDetailPage({ params }: PageProps) {
                         key={sz}
                         type="button"
                         disabled={soldOut}
+                        aria-pressed={isSelected}
                         title={soldOut ? 'Sold out in this size' : undefined}
                         onClick={() => setSelectedSize(sz)}
                         className={`h-10 min-w-[48px] px-3.5 border text-xs font-mono font-semibold transition-all ${
@@ -919,7 +944,7 @@ export default function ProductDetailPage({ params }: PageProps) {
           </section>
         )}
 
-      </div>
+      </main>
     </>
   );
 }

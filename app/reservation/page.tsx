@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { serializeJsonLd } from '@/lib/format';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import {
   ArrowLeft,
@@ -205,7 +206,7 @@ export default function Phase02ReservationPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(reservationSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(reservationSchema) }}
       />
 
       <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-20 sm:pb-32 overflow-x-hidden">
@@ -313,10 +314,11 @@ export default function Phase02ReservationPage() {
               ) : (
                 <form onSubmit={handleRegister} className="space-y-4 font-mono">
                   <div>
-                    <label className="block text-[11px] uppercase text-black font-bold mb-1.5">
+                    <label htmlFor="res-name" className="block text-[11px] uppercase text-black font-bold mb-1.5">
                       Your Full Name *
                     </label>
                     <input
+                      id="res-name"
                       type="text"
                       required
                       value={patronName}
@@ -328,10 +330,11 @@ export default function Phase02ReservationPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1.5">
+                      <label htmlFor="res-email" className="block text-[11px] uppercase text-black font-bold mb-1.5">
                         Email Address *
                       </label>
                       <input
+                        id="res-email"
                         type="email"
                         required
                         value={email}
@@ -341,10 +344,11 @@ export default function Phase02ReservationPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1.5">
+                      <label htmlFor="res-phone" className="block text-[11px] uppercase text-black font-bold mb-1.5">
                         Phone Number *
                       </label>
                       <input
+                        id="res-phone"
                         type="tel"
                         required
                         value={phone}
@@ -356,10 +360,11 @@ export default function Phase02ReservationPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] uppercase text-black font-bold mb-1.5">
+                    <label htmlFor="res-item" className="block text-[11px] uppercase text-black font-bold mb-1.5">
                       Select Item You Are Interested In *
                     </label>
                     <select
+                      id="res-item"
                       value={interestedCategory}
                       onChange={(e) => setInterestedCategory(e.target.value)}
                       className="w-full bg-[#F8F8F6] border border-black/20 focus:border-black p-3.5 text-xs focus:outline-none transition-colors cursor-pointer"

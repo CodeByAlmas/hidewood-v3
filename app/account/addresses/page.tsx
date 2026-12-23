@@ -175,41 +175,41 @@ export default function AddressesPage() {
           <h2 className="font-mono text-xs uppercase font-bold">{editing === 'new' ? 'New address' : 'Edit address'}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className={labelCls}>Full name *</label>
-              <input className={inputCls} value={form.fullName} onChange={set('fullName')} maxLength={80} autoComplete="name" />
+              <label htmlFor="af-name" className={labelCls}>Full name *</label>
+              <input id="af-name" className={inputCls} value={form.fullName} onChange={set('fullName')} maxLength={80} autoComplete="name" />
             </div>
             <div>
-              <label className={labelCls}>{isIndia ? 'Mobile number *' : 'Phone with country code *'}</label>
-              <input className={inputCls} value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder={isIndia ? '98765 43210' : '+1 415 555 0100'} />
+              <label htmlFor="af-phone" className={labelCls}>{isIndia ? 'Mobile number *' : 'Phone with country code *'}</label>
+              <input id="af-phone" className={inputCls} value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder={isIndia ? '98765 43210' : '+1 415 555 0100'} />
             </div>
           </div>
           <div>
-            <label className={labelCls}>Street address *</label>
-            <input className={inputCls} value={form.line1} onChange={set('line1')} maxLength={120} autoComplete="address-line1" placeholder="House / flat no., building, street" />
+            <label htmlFor="af-line1" className={labelCls}>Street address *</label>
+            <input id="af-line1" className={inputCls} value={form.line1} onChange={set('line1')} maxLength={120} autoComplete="address-line1" placeholder="House / flat no., building, street" />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className={labelCls}>Apartment, area (optional)</label>
-              <input className={inputCls} value={form.line2} onChange={set('line2')} maxLength={120} autoComplete="address-line2" />
+              <label htmlFor="af-line2" className={labelCls}>Apartment, area (optional)</label>
+              <input id="af-line2" className={inputCls} value={form.line2} onChange={set('line2')} maxLength={120} autoComplete="address-line2" />
             </div>
             <div>
-              <label className={labelCls}>Landmark (optional)</label>
-              <input className={inputCls} value={form.landmark} onChange={set('landmark')} maxLength={80} />
+              <label htmlFor="af-landmark" className={labelCls}>Landmark (optional)</label>
+              <input id="af-landmark" className={inputCls} value={form.landmark} onChange={set('landmark')} maxLength={80} />
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             <div>
-              <label className={labelCls}>{isIndia ? 'PIN code *' : 'Postal code *'}</label>
-              <input className={inputCls} value={form.postalCode} onChange={(e) => (isIndia ? onPin(e.target.value) : set('postalCode')(e))} maxLength={isIndia ? 6 : 12} inputMode={isIndia ? 'numeric' : 'text'} autoComplete="postal-code" />
+              <label htmlFor="af-pin" className={labelCls}>{isIndia ? 'PIN code *' : 'Postal code *'}</label>
+              <input id="af-pin" className={inputCls} value={form.postalCode} onChange={(e) => (isIndia ? onPin(e.target.value) : set('postalCode')(e))} maxLength={isIndia ? 6 : 12} inputMode={isIndia ? 'numeric' : 'text'} autoComplete="postal-code" />
             </div>
             <div>
-              <label className={labelCls}>City *</label>
-              <input className={inputCls} value={form.city} onChange={set('city')} maxLength={60} autoComplete="address-level2" />
+              <label htmlFor="af-city" className={labelCls}>City *</label>
+              <input id="af-city" className={inputCls} value={form.city} onChange={set('city')} maxLength={60} autoComplete="address-level2" />
             </div>
             <div className="col-span-2 sm:col-span-1">
-              <label className={labelCls}>{isIndia ? 'State *' : 'State / province'}</label>
+              <label htmlFor="af-state" className={labelCls}>{isIndia ? 'State *' : 'State / province'}</label>
               {isIndia ? (
-                <select className={inputCls} value={form.state} onChange={set('state')} autoComplete="address-level1">
+                <select id="af-state" className={inputCls} value={form.state} onChange={set('state')} autoComplete="address-level1">
                   <option value="">Select state</option>
                   {IN_STATES.map((s) => (
                     <option key={s} value={s}>
@@ -218,14 +218,14 @@ export default function AddressesPage() {
                   ))}
                 </select>
               ) : (
-                <input className={inputCls} value={form.state} onChange={set('state')} maxLength={60} autoComplete="address-level1" />
+                <input id="af-state" className={inputCls} value={form.state} onChange={set('state')} maxLength={60} autoComplete="address-level1" />
               )}
             </div>
           </div>
           {!isIndia && (
             <div>
-              <label className={labelCls}>Country *</label>
-              <select className={inputCls} value={form.country} onChange={set('country')} autoComplete="country">
+              <label htmlFor="af-country" className={labelCls}>Country *</label>
+              <select id="af-country" className={inputCls} value={form.country} onChange={set('country')} autoComplete="country">
                 {countries.map((c) => (
                   <option key={c} value={c}>
                     {countryName(c)}
@@ -236,8 +236,8 @@ export default function AddressesPage() {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <label className={labelCls}>Label (optional)</label>
-              <input className={inputCls} value={form.label} onChange={set('label')} maxLength={30} placeholder="Home, Office..." />
+              <label htmlFor="af-label" className={labelCls}>Label (optional)</label>
+              <input id="af-label" className={inputCls} value={form.label} onChange={set('label')} maxLength={30} placeholder="Home, Office..." />
             </div>
             <label className="flex items-center gap-2 text-xs font-mono cursor-pointer pb-2.5">
               <input type="checkbox" checked={form.isDefault} onChange={set('isDefault')} /> Use as my default address

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowRight, Loader2, LogIn, Minus, Plus, ShieldCheck, ShoppingBag, Tag, Trash2, Truck, X } from 'lucide-react';
-import { useCartStore } from '@/store/useCartStore';
+import { useCartStore, findQuoteLineForItem } from '@/store/useCartStore';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useRegion } from '@/context/RegionContext';
 import { useAuth } from '@/context/AuthContext';
@@ -18,6 +18,7 @@ const MAX_QTY = 10; // mirrors config.maxQtyPerLine (the server enforces it too)
 
 interface QuoteLine {
   productId: string;
+  productSlug?: string;
   name: string;
   size: string;
   color: string | null;
@@ -57,15 +58,22 @@ function loadRazorpay(): Promise<boolean> {
   });
 }
 
-/** When the whole bag cannot be priced, ask about each line alone so the customer sees WHICH item is the problem. */
+/** When the whole bag cannot be priced, ask about each line alone (summing duplicate keys) so the customer sees WHICH item is the problem. */
 async function probeLines(lines: CartLine[], ctx: { currency: string; country: string }, signal: AbortSignal): Promise<Record<number, LineIssue>> {
   const out: Record<number, LineIssue> = {};
+  const groupedQty = new Map<string, number>();
+  for (const l of lines) {
+    const gk = `${l.productKey}|${l.size.trim().toLowerCase()}|${(l.color || '').trim().toLowerCase()}`;
+    groupedQty.set(gk, (groupedQty.get(gk) || 0) + l.quantity);
+  }
   const one = (line: CartLine, quantity: number) =>
     api<Quote>('/api/checkout/quote', { body: { items: [{ ...line, quantity }], currency: ctx.currency, country: ctx.country, paymentMethod: 'ONLINE' }, signal });
   await Promise.all(
     lines.map(async (line, i) => {
+      const gk = `${line.productKey}|${line.size.trim().toLowerCase()}|${(line.color || '').trim().toLowerCase()}`;
+      const effectiveQty = groupedQty.get(gk) ?? line.quantity;
       try {
-        await one(line, line.quantity);
+        await one(line, effectiveQty);
       } catch (e) {
         const ae = e as ApiError;
         if ((e as any)?.name === 'AbortError' || ae.status === 429 || ae.status === 0) return;
@@ -123,7 +131,7 @@ export default function CartCheckoutPage() {
       activeItems.map((it) => ({
         productKey: it.productKey || String(it.id).split('::')[0],
         size: it.size,
-        ...((it as any).color ? { color: (it as any).color as string } : {}),
+        ...(it.color ? { color: it.color } : {}),
         quantity: Math.min(it.quantity, MAX_QTY),
       })),
     [activeItems]
@@ -376,7 +384,7 @@ export default function CartCheckoutPage() {
   const empty = hydrated && activeItems.length === 0;
 
   return (
-    <div className="min-h-screen bg-[#F8F8F6] text-[#111111] pt-24 pb-28 lg:pb-20 px-4 sm:px-8 lg:px-12 antialiased">
+    <main className="min-h-screen bg-[#F8F8F6] text-[#111111] pt-24 pb-28 lg:pb-20 px-4 sm:px-8 lg:px-12 antialiased">
       <div className="max-w-[1500px] mx-auto">
         <div className="flex items-center justify-between gap-3 mb-8">
           <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-tight font-sans">Secure Cart &amp; Checkout</h1>
@@ -414,12 +422,12 @@ export default function CartCheckoutPage() {
 
               <div className="space-y-6 divide-y divide-black/10">
                 {activeItems.map((item, i) => {
-                  const line = quote && quote.lines.length === activeItems.length ? quote.lines[i] : null;
+                  const line = quote ? findQuoteLineForItem(quote.lines, item) : null;
                   const issue = issues[i];
                   const cap = Math.min(MAX_QTY, line?.available ?? MAX_QTY);
                   const img = line?.image || item.image;
                   return (
-                    <div key={`${item.id}-${item.size}`} className={`pt-6 first:pt-0 flex gap-4 sm:gap-6 ${issue ? 'bg-red-50/40' : ''}`}>
+                    <div key={`${item.id}::${item.size}::${i}`} className={`pt-6 first:pt-0 flex gap-4 sm:gap-6 ${issue ? 'bg-red-50/40' : ''}`}>
                       <div className="w-20 h-24 sm:w-24 sm:h-28 bg-neutral-100 border border-black/10 shrink-0 overflow-hidden">
                         {img ? <img src={img} alt={item.name} loading="lazy" className="w-full h-full object-cover" /> : null}
                       </div>
@@ -428,12 +436,21 @@ export default function CartCheckoutPage() {
                         <div>
                           <div className="flex justify-between items-start gap-3">
                             <h3 className="text-sm font-bold uppercase tracking-tight">{line?.name || item.name}</h3>
-                            <span className="font-mono text-xs sm:text-sm font-bold whitespace-nowrap">{line ? money(line.unitMinor * line.quantity) : quoting ? '...' : '-'}</span>
+                            <span className="font-mono text-xs sm:text-sm font-bold whitespace-nowrap">{line ? money(line.unitMinor * item.quantity) : quoting ? '...' : '-'}</span>
                           </div>
                           <p className="text-[11px] font-mono text-neutral-500 mt-0.5">{item.category}</p>
-                          {item.size ? (
-                            <div className="mt-1 inline-block bg-neutral-100 border border-black/10 px-2 py-0.5 text-[10px] font-mono">
-                              Size: <span className="font-bold">{sizeLabel(item.size)}</span>
+                          {(item.size || item.color) ? (
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              {item.size ? (
+                                <span className="inline-block bg-neutral-100 border border-black/10 px-2 py-0.5 text-[10px] font-mono">
+                                  Size: <span className="font-bold">{sizeLabel(item.size)}</span>
+                                </span>
+                              ) : null}
+                              {item.color ? (
+                                <span className="inline-block bg-neutral-100 border border-black/10 px-2 py-0.5 text-[10px] font-mono">
+                                  Color: <span className="font-bold">{item.color}</span>
+                                </span>
+                              ) : null}
                             </div>
                           ) : null}
                           {line && item.quantity > 1 ? <p className="text-[11px] font-mono text-neutral-500 mt-1">{money(line.unitMinor)} each</p> : null}
@@ -657,7 +674,7 @@ export default function CartCheckoutPage() {
           </button>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 

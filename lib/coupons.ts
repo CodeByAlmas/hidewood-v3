@@ -110,6 +110,8 @@ export async function reclaimCoupon(tx: Tx, orderId: string): Promise<{ reclaime
   if (!red || !red.releasedAt) return null;
 
   if (red.userId && red.coupon.perUserLimit > 0) {
+    // Match placeOrder()'s per-user advisory lock so concurrent checkout and late-payment revival cannot race past perUserLimit.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('order:' || ${red.userId}))`;
     const activeForUser = await tx.couponRedemption.count({
       where: { couponId: red.couponId, userId: red.userId, releasedAt: null },
     });

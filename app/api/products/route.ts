@@ -34,7 +34,7 @@ export async function GET(req?: NextRequest) {
     });
     return NextResponse.json({ products: shaped }, { status: 200 });
   } catch (error: unknown) {
-    console.error('Fetch products error:', error);
+    console.error('Fetch products error:', error instanceof Error ? error.message : 'fetch error');
     return NextResponse.json(
       { error: 'Failed to fetch catalog' },
       { status: 500 }
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ product: newProduct }, { status: 201 });
   } catch (error: unknown) {
-    console.error('Create product error:', error);
+    console.error('Create product error:', error instanceof Error ? error.message : 'create error');
     return NextResponse.json(
       { error: 'Failed to create product' },
       { status: 500 }

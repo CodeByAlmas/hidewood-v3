@@ -5,7 +5,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence, useInView } from 'framer-motion';
 import { Heart, Plus, Check, Bell, Loader2, Sparkles } from 'lucide-react';
-import { useCartStore } from '@/store/useCartStore';
+import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
@@ -13,10 +13,14 @@ import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@
 
 export interface Product {
   id: string;
+  productId?: string;
+  slug?: string;
   name: string;
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  hasColors?: boolean;
+  colors?: { name: string; hex: string }[];
   availability?: {
     perSize?: boolean;
     sizes?: Record<string, number | null>;
@@ -71,11 +75,15 @@ function ProductItem({
     e.stopPropagation();
     if (!prod.inStock || !regionAvailable) return;
 
+    const productKey = prod.productId || prod.id;
+    const defaultColor = prod.hasColors && prod.colors?.[0]?.name ? prod.colors[0].name : null;
     addItemToCart({
-      id: `${prod.id}::quick`,
-      productKey: prod.id,
+      id: canonicalCartKey(productKey, quickSize, defaultColor),
+      productKey,
+      slug: prod.slug || prod.id,
+      color: defaultColor,
       priceUsd: prod.priceUsd ?? null,
-      name: prod.name,
+      name: defaultColor ? `${prod.name} (${defaultColor})` : prod.name,
       price: prod.price,
       size: quickSize,
       quantity: 1,
@@ -256,25 +264,35 @@ export default function ProductGrid({
   const { region, freeShipText } = useRegion();
   const [liveCatalog, setLiveCatalog] = useState<Product[]>(initialProducts || []);
   const [isLoading, setIsLoading] = useState(!initialProducts || initialProducts.length === 0);
+  const [fetchError, setFetchError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (initialProducts && initialProducts.length > 0) {
       setLiveCatalog(initialProducts);
       setIsLoading(false);
+      setFetchError(false);
       return;
     }
 
+    let alive = true;
     const fetchDatabaseCatalog = async () => {
+      setFetchError(false);
       try {
         const res = await fetch('/api/products', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Catalog fetch failed (${res.status})`);
         const data = await res.json();
-        if (data.products && Array.isArray(data.products)) {
+        if (alive && data.products && Array.isArray(data.products)) {
           const mapped: Product[] = data.products.map((p: any) => ({
             id: p.slug || p.id,
+            productId: p.id,
+            slug: p.slug || p.id,
             name: p.name,
             price: p.price,
             priceUsd: p.priceUsd ?? null,
             sizes: Array.isArray(p.sizes) ? p.sizes : [],
+            hasColors: Boolean(p.hasColors),
+            colors: Array.isArray(p.colors) ? p.colors : [],
             availability: p.availability,
             badge: p.isNewArrival ? 'New Drop' : (p.featuredSale ? 'Flash Sale' : ''),
             category: p.subCategory || p.category,
@@ -293,13 +311,17 @@ export default function ProductGrid({
         }
       } catch (err) {
         console.error('Failed to fetch home catalog in ProductGrid:', err);
+        if (alive) setFetchError(true);
       } finally {
-        setIsLoading(false);
+        if (alive) setIsLoading(false);
       }
     };
 
     fetchDatabaseCatalog();
-  }, [initialProducts]);
+    return () => {
+      alive = false;
+    };
+  }, [initialProducts, retryTick]);
 
   const visibleCatalog = useMemo(
     () => liveCatalog.filter((p) => isAvailableInRegion(p, region)),
@@ -346,6 +368,22 @@ export default function ProductGrid({
           <div className="py-20 flex flex-col items-center justify-center font-mono text-xs text-neutral-400">
             <Loader2 className="w-6 h-6 animate-spin text-red-600 mb-2" />
             <span>Loading Atelier Catalog...</span>
+          </div>
+        ) : fetchError && visibleCatalog.length === 0 ? (
+          <div role="alert" className="p-12 border border-red-200 bg-white text-center font-mono my-4 space-y-3">
+            <p className="text-xs uppercase text-red-700 font-bold">
+              Could not load products right now. Please check your connection and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setIsLoading(true);
+                setRetryTick((t) => t + 1);
+              }}
+              className="px-5 py-2.5 bg-black text-white text-xs uppercase font-bold tracking-wider hover:bg-neutral-800 cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         ) : visibleCatalog.length === 0 ? (
           <div className="p-12 border border-dashed border-black/15 bg-white/60 text-center font-mono my-4">

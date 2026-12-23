@@ -9,10 +9,13 @@ import { useCartStore } from '@/store/useCartStore';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useRegion } from '@/context/RegionContext';
 import { sizeLabel } from '@/lib/clientFormat';
+import { usdToMinor } from '@/lib/currency';
 
 export interface CartItem {
   id: string;
   productKey?: string;
+  slug?: string;
+  color?: string | null;
   priceUsd?: number | null;
   name: string;
   price: number;
@@ -96,10 +99,12 @@ export default function CartDrawer({
   const isIndia = !info || info.region === 'IN';
   const showMoney = (item: { price: number; priceUsd?: number | null }, qty: number) =>
     formatProduct(item, qty) ?? 'Not available';
-  const displaySubtotal = activeItems.reduce(
-    (acc, i) => acc + (isIndia ? i.price : (i.priceUsd ?? 0) * (info?.rates?.[currency] ?? 1)) * i.quantity,
-    0
-  );
+  const displaySubtotalMinor = activeItems.reduce((acc, i) => {
+    if (isIndia) return acc + Math.round(i.price * 100) * i.quantity;
+    if (!i.priceUsd) return acc;
+    return acc + usdToMinor(i.priceUsd, currency, info?.rates) * i.quantity;
+  }, 0);
+  const displaySubtotal = displaySubtotalMinor / 100;
 
   const subtotal = propItems !== undefined
     ? activeItems.reduce((acc, curr) => acc + curr.price * curr.quantity, 0)
@@ -135,6 +140,9 @@ export default function CartDrawer({
           />
 
           <motion.aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shopping Bag"
             initial={{ x: '100%' }}
             animate={{ x: '0%' }}
             exit={{ x: '100%' }}
@@ -199,8 +207,8 @@ export default function CartDrawer({
                   </p>
                 </div>
               ) : (
-                activeItems.map((item) => (
-                  <div key={`${item.id}-${item.size}`} className="pt-4 first:pt-0 flex gap-4">
+                activeItems.map((item, idx) => (
+                  <div key={`${item.id}::${item.size}::${idx}`} className="pt-4 first:pt-0 flex gap-4">
                     <div className="relative w-20 h-24 sm:w-22 sm:h-26 bg-neutral-200 border border-black/10 shrink-0 overflow-hidden">
                       <img
                         src={item.image}
@@ -225,9 +233,18 @@ export default function CartDrawer({
                           </span>
                         </div>
 
-                        {item.size && (
-                          <div className="mt-1 inline-block border border-black/15 bg-white px-2 py-0.5 text-[10px] font-mono text-neutral-600">
-                            Size: <span className="font-bold text-black">{sizeLabel(item.size)}</span>
+                        {(item.size || item.color) && (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {item.size && (
+                              <span className="inline-block border border-black/15 bg-white px-2 py-0.5 text-[10px] font-mono text-neutral-600">
+                                Size: <span className="font-bold text-black">{sizeLabel(item.size)}</span>
+                              </span>
+                            )}
+                            {item.color && (
+                              <span className="inline-block border border-black/15 bg-white px-2 py-0.5 text-[10px] font-mono text-neutral-600">
+                                Finish: <span className="font-bold text-black">{item.color}</span>
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>

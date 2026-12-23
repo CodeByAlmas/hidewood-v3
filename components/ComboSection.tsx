@@ -3,6 +3,7 @@
 import { imgFallback } from '@/lib/imgFallback';
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { serializeJsonLd } from '@/lib/format';
 import { motion, useInView } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useRegion } from '@/context/RegionContext';
@@ -141,7 +142,7 @@ export default function ComboSection() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <section

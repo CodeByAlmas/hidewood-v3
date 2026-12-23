@@ -53,10 +53,10 @@ interface Props {
 const inputCls = 'w-full border border-black/20 p-2.5 text-sm sm:text-xs font-sans focus:outline-none focus:border-black bg-white disabled:bg-neutral-50';
 const labelCls = 'block text-[10px] font-mono uppercase text-neutral-600 mb-1 font-semibold';
 
-function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+function Field({ htmlFor, label, error, children }: { htmlFor?: string; label: string; error?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className={labelCls}>{label}</label>
+      <label htmlFor={htmlFor} className={labelCls}>{label}</label>
       {children}
       {error ? <p className="mt-1 text-[11px] font-mono text-red-600">{error}</p> : null}
     </div>
@@ -255,11 +255,11 @@ export default function AddressSection({ isIndia, countries, defaultName, showEr
 
       {!chosen && (
         <div className="space-y-4">
-          <Field label="Full name *" error={err('name')}>
-            <input className={inputCls} name="name" autoComplete="name" value={form.name} onChange={set('name')} onBlur={blur('name')} maxLength={80} placeholder="Rahul Sharma" disabled={disabled} />
+          <Field htmlFor="addr-name" label="Full name *" error={err('name')}>
+            <input id="addr-name" className={inputCls} name="name" autoComplete="name" value={form.name} onChange={set('name')} onBlur={blur('name')} maxLength={80} placeholder="Rahul Sharma" disabled={disabled} />
           </Field>
 
-          <Field label="Mobile number *" error={err('phone')}>
+          <Field htmlFor="addr-phone" label="Mobile number *" error={err('phone')}>
             <div className="flex gap-2">
               {isIndia ? (
                 <span className="border border-black/20 bg-neutral-50 px-3 py-2.5 text-xs font-mono flex items-center">+91</span>
@@ -272,13 +272,13 @@ export default function AddressSection({ isIndia, countries, defaultName, showEr
                   ))}
                 </select>
               )}
-              <input className={`${inputCls} flex-1`} name="tel" type="tel" inputMode="tel" autoComplete="tel-national" value={form.phone} onChange={set('phone')} onBlur={blur('phone')} maxLength={16} placeholder={isIndia ? '98765 43210' : 'Phone number'} disabled={disabled} />
+              <input id="addr-phone" className={`${inputCls} flex-1`} name="tel" type="tel" inputMode="tel" autoComplete="tel-national" value={form.phone} onChange={set('phone')} onBlur={blur('phone')} maxLength={16} placeholder={isIndia ? '98765 43210' : 'Phone number'} disabled={disabled} />
             </div>
           </Field>
 
           {!isIndia && (
-            <Field label="Country *" error={err('country')}>
-              <select className={inputCls} name="country" autoComplete="country" value={form.country} onChange={set('country')} onBlur={blur('country')} disabled={disabled}>
+            <Field htmlFor="addr-country" label="Country *" error={err('country')}>
+              <select id="addr-country" className={inputCls} name="country" autoComplete="country" value={form.country} onChange={set('country')} onBlur={blur('country')} disabled={disabled}>
                 {countries.filter((c) => c !== 'IN').map((c) => (
                   <option key={c} value={c}>
                     {countryName(c)}
@@ -288,22 +288,22 @@ export default function AddressSection({ isIndia, countries, defaultName, showEr
             </Field>
           )}
 
-          <Field label="Street address *" error={err('line1')}>
-            <input className={inputCls} name="address" autoComplete="street-address" value={form.line1} onChange={set('line1')} onBlur={blur('line1')} maxLength={250} placeholder="House / flat no., building, street, landmark" disabled={disabled} />
+          <Field htmlFor="addr-line1" label="Street address *" error={err('line1')}>
+            <input id="addr-line1" className={inputCls} name="address" autoComplete="street-address" value={form.line1} onChange={set('line1')} onBlur={blur('line1')} maxLength={250} placeholder="House / flat no., building, street, landmark" disabled={disabled} />
           </Field>
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label={isIndia ? 'PIN code *' : 'Postal code *'} error={err('pin')}>
-              <input className={inputCls} name="postal-code" autoComplete="postal-code" inputMode={isIndia ? 'numeric' : 'text'} value={form.pin} onChange={set('pin')} onBlur={blur('pin')} maxLength={isIndia ? 6 : 12} placeholder={isIndia ? '208001' : 'Postal code'} disabled={disabled} />
+            <Field htmlFor="addr-pin" label={isIndia ? 'PIN code *' : 'Postal code *'} error={err('pin')}>
+              <input id="addr-pin" className={inputCls} name="postal-code" autoComplete="postal-code" inputMode={isIndia ? 'numeric' : 'text'} value={form.pin} onChange={set('pin')} onBlur={blur('pin')} maxLength={isIndia ? 6 : 12} placeholder={isIndia ? '208001' : 'Postal code'} disabled={disabled} />
             </Field>
-            <Field label="City *" error={err('city')}>
-              <input className={inputCls} name="city" autoComplete="address-level2" value={form.city} onChange={set('city')} onBlur={blur('city')} maxLength={60} placeholder={isIndia ? 'Kanpur' : 'City'} disabled={disabled} />
+            <Field htmlFor="addr-city" label="City *" error={err('city')}>
+              <input id="addr-city" className={inputCls} name="city" autoComplete="address-level2" value={form.city} onChange={set('city')} onBlur={blur('city')} maxLength={60} placeholder={isIndia ? 'Kanpur' : 'City'} disabled={disabled} />
             </Field>
           </div>
 
-          <Field label={isIndia ? 'State *' : 'State / province'} error={err('state')}>
+          <Field htmlFor="addr-state" label={isIndia ? 'State *' : 'State / province'} error={err('state')}>
             {isIndia ? (
-              <select className={inputCls} name="state" autoComplete="address-level1" value={form.state} onChange={set('state')} onBlur={blur('state')} disabled={disabled}>
+              <select id="addr-state" className={inputCls} name="state" autoComplete="address-level1" value={form.state} onChange={set('state')} onBlur={blur('state')} disabled={disabled}>
                 <option value="">Select state</option>
                 {IN_STATES.map((s) => (
                   <option key={s} value={s}>
@@ -312,7 +312,7 @@ export default function AddressSection({ isIndia, countries, defaultName, showEr
                 ))}
               </select>
             ) : (
-              <input className={inputCls} name="state" autoComplete="address-level1" value={form.state} onChange={set('state')} maxLength={60} placeholder="State / province" disabled={disabled} />
+              <input id="addr-state" className={inputCls} name="state" autoComplete="address-level1" value={form.state} onChange={set('state')} maxLength={60} placeholder="State / province" disabled={disabled} />
             )}
           </Field>
 

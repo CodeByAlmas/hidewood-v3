@@ -7,10 +7,13 @@ export const dynamic = 'force-dynamic';
 
 type Ctx = { params: Promise<{ id: string }> };
 
+const CUID_RE = /^[a-z0-9]{10,40}$/;
+
 export async function PATCH(req: Request, { params }: Ctx) {
   const a = await needUser(req);
   if (a.res) return a.res;
   const { id } = await params;
+  if (!CUID_RE.test(id)) return json({ error: 'Invalid address identifier.' }, 400);
   const mine = await prisma.address.findFirst({ where: { id, userId: a.user.id }, select: { id: true } });
   if (!mine) return json({ error: 'Address not found.' }, 404);
 
@@ -33,6 +36,7 @@ export async function DELETE(req: Request, { params }: Ctx) {
   const a = await needUser(req);
   if (a.res) return a.res;
   const { id } = await params;
+  if (!CUID_RE.test(id)) return json({ error: 'Invalid address identifier.' }, 400);
   const gone = await prisma.address.deleteMany({ where: { id, userId: a.user.id } });
   if (gone.count === 0) return json({ error: 'Address not found.' }, 404);
   // keep one default if any address is left

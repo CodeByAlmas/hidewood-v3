@@ -18,6 +18,7 @@ interface Detail {
   customer: { id: string; email: string; name: string | null; codBlocked: boolean; codFailures: number; isBlocked: boolean } | null;
   refundableMinor: number;
   shiprocket: boolean;
+  missingInvoice: boolean;
   actions: { ship: boolean; manualShip: boolean; cancel: boolean; refund: boolean; acceptPayment: boolean; markDelivered: boolean; markRto: boolean };
 }
 
@@ -323,6 +324,20 @@ export default function AdminOrderDetailPage() {
                     className={btnGhost}
                   >
                     {busy === 'manual' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Mark as shipped
+                  </button>
+                </div>
+              )}
+
+              {d.missingInvoice && (
+                <div className="p-3 border border-amber-700/60 bg-amber-950/30 space-y-2">
+                  <p className="text-[11px] font-mono text-amber-200">This dispatched/delivered order is missing a formal GST/export invoice.</p>
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => run('issue-invoice', { action: 'issue-invoice' }, 'Invoice issued.')}
+                    className={btnPrimary}
+                  >
+                    {busy === 'issue-invoice' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Issue Invoice
                   </button>
                 </div>
               )}

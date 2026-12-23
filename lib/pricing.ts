@@ -18,6 +18,7 @@ export class QuoteError extends Error {
 
 export interface QuoteLine {
   productId: string;
+  productSlug: string;
   name: string;
   size: string;
   color: string | null;
@@ -153,6 +154,7 @@ export async function buildQuote(input: QuoteInput): Promise<Quote> {
     totalWeightGrams += (p.weightGrams ?? 600) * l.quantity;
     quoteLines.push({
       productId: p.id,
+      productSlug: p.slug,
       name: p.name,
       size,
       color: l.color || null,

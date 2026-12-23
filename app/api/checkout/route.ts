@@ -162,12 +162,14 @@ export async function POST(req: Request) {
     }
 
     // ---- 6. Hand over to the payment gateway -----------------------------------------------------
+    let createdGwOrderId: string | null = null;
     try {
       if (gateway === 'RAZORPAY') {
         const rz = await createRazorpayOrder(order.id, quote.totalMinor, quote.currency, {
           region,
           country: shipping.country,
         });
+        createdGwOrderId = rz.id;
         await prisma.order.update({ where: { id: order.id }, data: { gatewayOrderId: rz.id } });
         return NextResponse.json({
           gateway: 'RAZORPAY',
@@ -182,14 +184,17 @@ export async function POST(req: Request) {
 
       throw new Error(`Unsupported checkout gateway: ${gateway}`);
     } catch (gwErr) {
-      console.error('Payment gateway error for order', order.id, gwErr);
+      if (createdGwOrderId) {
+        console.warn('Orphaned gateway order created before local DB update failure:', order.id, createdGwOrderId);
+      }
+      console.error('Payment gateway error for order', order.id, (gwErr as Error)?.message || 'gateway error');
       await cancelUnpaid(order.id, 'GATEWAY_ERROR'); // gives the stock + coupon back immediately
       return fail('Payment service is unavailable right now. Please try again in a minute.', 502, { retry: true });
     }
   } catch (e) {
     if (e instanceof QuoteError) return fail(e.message, e.status, e.code ? { code: e.code } : {});
     if (e instanceof CheckoutError) return fail(e.message, e.status, e.code ? { code: e.code } : {});
-    console.error('Checkout error:', e);
+    console.error('Checkout error:', (e as Error)?.message || 'unexpected error');
     return fail('Something went wrong while starting your payment. You have not been charged. Please try again.', 500, {
       retry: true,
     });

@@ -7,6 +7,7 @@ import { motion } from 'framer-motion';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { TextRoll } from './Navbar';
 import { useRegion } from '@/context/RegionContext';
+import { serializeJsonLd } from '@/lib/format';
 
 interface LifestyleBannerItem {
   id: string;
@@ -177,7 +178,7 @@ export default function LifestyleBanners() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(geoSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(geoSchema) }}
       />
 
       <style jsx global>{`

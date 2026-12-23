@@ -43,11 +43,18 @@ export async function rateLimit(key: string, limit: number, windowMs: number): P
 }
 
 export function clientIp(headers: Headers): string {
-  return (
-    headers.get('x-real-ip') ||
-    headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'unknown'
-  );
+  const cf = headers.get('cf-connecting-ip')?.trim();
+  if (cf) return cf;
+  const vercel = headers.get('x-vercel-forwarded-for')?.split(',').map((s) => s.trim()).filter(Boolean).pop();
+  if (vercel) return vercel;
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  const xffParts = headers.get('x-forwarded-for')?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+  if (xffParts.length > 0) {
+    // In production without an edge single-IP header, trust only the rightmost proxy-appended hop rather than client-spoofable leftmost entries.
+    return process.env.NODE_ENV === 'production' ? xffParts[xffParts.length - 1] : xffParts[0];
+  }
+  return 'unknown';
 }
 
 export async function cleanupRateLimits() {

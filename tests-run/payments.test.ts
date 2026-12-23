@@ -286,6 +286,169 @@ async function main() {
     assert.equal(end.refundNeeded, false);
   });
 
+  await test('FUNC-D1: admin cancelling a PAYMENT_REVIEW order initiates refund of captured payment and does not claim no payment was taken', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 });
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    await rzpWebhook('payment.captured', { payment: { entity: rzpPayment(o, payId, { amount: 120000, currency: 'INR' }) } });
+    assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
+
+    world.rzpPaymentById[payId] = { id: payId, order_id: o.gatewayOrderId, status: 'captured', captured: true, amount: 120000, currency: 'INR' };
+    const { cancelOrder } = await import('@/lib/orders');
+    const c = await cancelOrder(o.id, { by: 'ADMIN', reason: 'Underpaid mismatch cancelled' });
+    assert.equal(c.ok, true);
+    if (c.ok) assert.equal(c.refunded, true, 'Admin cancel on captured PAYMENT_REVIEW order must initiate captured refund');
+    const end = await fresh(o.id);
+    assert.equal(end.status, 'REFUNDED');
+    assert.equal(end.refundNeeded, false);
+    assert.equal(end.refunds[0]?.amount, 1200);
+    const cancelMail = sent().find((m) => m.to === user.email && m.subject?.includes('cancelled'));
+    assert.ok(cancelMail, 'Cancellation email queued');
+    assert.equal(/no payment had been taken/i.test(cancelMail.text), false);
+  });
+
+  await test('FUNC-D2: asynchronous webhook completion of an underpaid PAYMENT_REVIEW refund transitions order to REFUNDED', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 });
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    await rzpWebhook('payment.captured', { payment: { entity: rzpPayment(o, payId, { amount: 120000, currency: 'INR' }) } });
+    assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
+
+    // Create PENDING refund directly (simulating Razorpay async refund processing before webhook)
+    const { buildOrderRefundIdempotencyKey } = await import('@/lib/refundKey');
+    const gwRfId = 'rfnd_' + rid();
+    await prisma.refund.create({
+      data: {
+        orderId: o.id,
+        amount: 1200,
+        currency: 'INR',
+        gateway: 'RAZORPAY',
+        status: 'PENDING',
+        reason: 'Underpaid review async test',
+        initiatedBy: 'ADMIN',
+        gatewayRefundId: gwRfId,
+        idempotencyKey: buildOrderRefundIdempotencyKey({ orderId: o.id, scope: 'full', amountMinor: 120000, activeCount: 0 }),
+      },
+    });
+    world.rzpPaymentById[payId] = { id: payId, order_id: o.gatewayOrderId, status: 'captured', captured: true, amount: 120000, currency: 'INR' };
+
+    await rzpWebhook('refund.processed', {
+      refund: { entity: { id: gwRfId, payment_id: payId, amount: 120000, currency: 'INR', status: 'processed' } },
+    });
+    const end = await fresh(o.id);
+    assert.equal(end.refunds[0].status, 'PROCESSED');
+    assert.equal(end.status, 'REFUNDED', 'Async full refund of underpaid capture must mark order REFUNDED, not stay PAYMENT_REVIEW');
+    assert.equal(end.refundNeeded, false);
+  });
+
+  await test('D.2A.1: cancelled underpaid PAYMENT_REVIEW order settles via async refund.processed webhook with safe transient retry & idempotency', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 }); // totalAmount 1450 (145000 minor)
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    const capturedMinor = 120000; // underpaid vs 145000 order total
+    await rzpWebhook('payment.captured', { payment: { entity: rzpPayment(o, payId, { amount: capturedMinor, currency: 'INR' }) } });
+    assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
+
+    world.rzpPaymentById[payId] = { id: payId, order_id: o.gatewayOrderId, status: 'captured', captured: true, amount: capturedMinor, currency: 'INR' };
+    world.rzpRefundStatus = 'pending';
+    const { cancelOrder } = await import('@/lib/orders');
+    const c = await cancelOrder(o.id, { by: 'ADMIN', reason: 'Underpaid review cancelled with async refund' });
+    assert.equal(c.ok, true);
+    if (c.ok) assert.equal(c.refunded, true);
+
+    const mid = await fresh(o.id);
+    assert.equal(mid.status, 'CANCELLED');
+    assert.equal(mid.paidAt, null);
+    assert.equal(mid.refundNeeded, true);
+    assert.equal(mid.refunds.length, 1);
+    assert.equal(mid.refunds[0].status, 'PENDING');
+    assert.equal(mid.refunds[0].amount, 1200);
+    const gwRfId = mid.refunds[0].gatewayRefundId!;
+    assert.ok(gwRfId, 'gatewayRefundId recorded before webhook');
+
+    // Transient gateway outage during capture lookup must propagate (HTTP 500) rather than substitute totalAmount
+    const evtId = 'evt_retry_' + rid();
+    world.rzpDown = true;
+    const transientRes = await rzpWebhook(
+      'refund.processed',
+      { refund: { entity: { id: gwRfId, payment_id: payId, amount: capturedMinor, currency: 'INR', status: 'processed' } } },
+      { id: evtId }
+    );
+    assert.equal(transientRes.status, 500, 'Transient capture lookup error must return 500 so Razorpay retries webhook');
+    const stillPending = await fresh(o.id);
+    assert.equal(stillPending.status, 'CANCELLED');
+    assert.equal(stillPending.refundNeeded, true);
+    assert.equal(stillPending.refunds[0].status, 'PENDING');
+
+    // Gateway recovers -> same webhook event id retries cleanly and finalizes to REFUNDED with actual captured amount (1200, not 1450)
+    world.rzpDown = false;
+    const retryRes = await rzpWebhook(
+      'refund.processed',
+      { refund: { entity: { id: gwRfId, payment_id: payId, amount: capturedMinor, currency: 'INR', status: 'processed' } } },
+      { id: evtId }
+    );
+    assert.equal(retryRes.status, 200);
+    const done = await fresh(o.id);
+    assert.equal(done.status, 'REFUNDED');
+    assert.equal(done.refundNeeded, false);
+    assert.equal(done.refundedAmount, 1200);
+    assert.equal(done.refunds.length, 1);
+    assert.equal(done.refunds[0].status, 'PROCESSED');
+
+    // Duplicate webhook delivery: same event id returns duplicate:true, and a new event id remains idempotent even if gateway lookup is down
+    const sameEvtDup = await rzpWebhook(
+      'refund.processed',
+      { refund: { entity: { id: gwRfId, payment_id: payId, amount: capturedMinor, currency: 'INR', status: 'processed' } } },
+      { id: evtId }
+    );
+    assert.equal(sameEvtDup.status, 200);
+    assert.equal(sameEvtDup.body.duplicate, true);
+    world.rzpDown = true;
+    const newEvtDup = await rzpWebhook('refund.processed', {
+      refund: { entity: { id: gwRfId, payment_id: payId, amount: capturedMinor, currency: 'INR', status: 'processed' } },
+    });
+    assert.equal(newEvtDup.status, 200);
+    world.rzpDown = false;
+    const afterDup = await fresh(o.id);
+    assert.equal(afterDup.refunds.length, 1);
+    assert.equal(afterDup.status, 'REFUNDED');
+    assert.equal(afterDup.refundedAmount, 1200);
+  });
+
+  await test('D.2A.1: cancelled PAYMENT_REVIEW order where capture equals order total settles via async refund.processed webhook', async () => {
+    const user = await mkUser();
+    const p = await mkProduct({ price: 1000, pool: 3 }); // totalAmount 1450 (145000 minor)
+    const o = await placeInOrder(user, p);
+    const payId = pid();
+    const eqMinor = Math.round(o.totalAmount * 100);
+    await prisma.order.update({ where: { id: o.id }, data: { status: 'PAYMENT_REVIEW', paidAt: null, paymentId: payId } });
+    assert.equal((await fresh(o.id)).status, 'PAYMENT_REVIEW');
+
+    world.rzpPaymentById[payId] = { id: payId, order_id: o.gatewayOrderId, status: 'captured', captured: true, amount: eqMinor, currency: 'INR' };
+    world.rzpRefundStatus = 'pending';
+    const { cancelOrder } = await import('@/lib/orders');
+    const c = await cancelOrder(o.id, { by: 'ADMIN', reason: 'Same-currency review cancelled async' });
+    assert.equal(c.ok, true);
+    const mid = await fresh(o.id);
+    assert.equal(mid.status, 'CANCELLED');
+    assert.equal(mid.refundNeeded, true);
+    const gwRfId = mid.refunds[0].gatewayRefundId!;
+
+    const hookRes = await rzpWebhook('refund.processed', {
+      refund: { entity: { id: gwRfId, payment_id: payId, amount: eqMinor, currency: 'INR', status: 'processed' } },
+    });
+    assert.equal(hookRes.status, 200);
+    const end = await fresh(o.id);
+    assert.equal(end.status, 'REFUNDED');
+    assert.equal(end.refundNeeded, false);
+    assert.equal(end.refundedAmount, o.totalAmount);
+    assert.equal(end.refunds[0].status, 'PROCESSED');
+    assert.equal(end.refunds[0].amount, o.totalAmount);
+  });
+
   process.exit(summary() ? 1 : 0);
 }
 main().catch((e) => {

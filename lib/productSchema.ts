@@ -23,7 +23,13 @@ const optSafeImagePath = z.preprocess(
 );
 const colorVariantSchema = z.object({
   name: z.string().trim().min(1).max(60),
-  hex: z.string().trim().max(24).optional().default(''),
+  hex: z
+    .string()
+    .trim()
+    .max(24)
+    .refine((v) => v === '' || /^#[0-9a-fA-F]{3,8}$/.test(v), 'Color hex must be a #RGB or #RRGGBB hex code')
+    .optional()
+    .default(''),
   sizes: z.array(text(32)).max(30).optional().default([]),
   images: z.array(safeImagePath).max(20).optional().default([]),
 });

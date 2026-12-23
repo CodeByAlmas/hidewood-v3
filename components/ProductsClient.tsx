@@ -20,8 +20,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useFavoriteStore } from '@/store/useFavoriteStore';
-import { useCartStore } from '@/store/useCartStore';
+import { useCartStore, canonicalCartKey } from '@/store/useCartStore';
 import { useRegion } from '@/context/RegionContext';
+import { serializeJsonLd } from '@/lib/format';
 import { isAvailableInRegion, pickQuickAddSize, regionalizeProductText } from '@/lib/storefrontRegion';
 
 export interface CatalogItem {
@@ -31,6 +32,8 @@ export interface CatalogItem {
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  hasColors?: boolean;
+  colors?: { name: string; hex: string }[];
   availability?: {
     perSize?: boolean;
     sizes?: Record<string, number | null>;
@@ -96,13 +99,17 @@ function ShopProductCard({
     e.stopPropagation();
     if (!prod.inStock || !isAvailableInRegion(prod, regionInfo?.region)) return;
 
+    const quickSize = pickQuickAddSize(prod.sizes, prod.availability);
+    const defaultColor = prod.hasColors && prod.colors?.[0]?.name ? prod.colors[0].name : null;
     addItemToCart({
-      id: `${prod.id}::quick`,
+      id: canonicalCartKey(prod.id, quickSize, defaultColor),
       productKey: prod.id,
+      slug: prod.slug,
+      color: defaultColor,
       priceUsd: prod.priceUsd ?? null,
-      name: prod.name,
+      name: defaultColor ? `${prod.name} (${defaultColor})` : prod.name,
       price: prod.price,
-      size: pickQuickAddSize(prod.sizes, prod.availability),
+      size: quickSize,
       quantity: 1,
       image: primaryImage,
       category: prod.category,
@@ -117,10 +124,6 @@ function ShopProductCard({
     e.preventDefault();
     e.stopPropagation();
     router.push('/reservation');
-  };
-
-  const navigateToProduct = () => {
-    router.push(`/products/${prod.slug}`);
   };
 
   return (
@@ -207,52 +210,41 @@ function ShopProductCard({
             />
           </button>
 
-          {/* Bottom Hover Actions Bar */}
-          <div className="absolute inset-x-0 bottom-0 z-30 p-2 pointer-events-auto">
-            <AnimatePresence>
-              {isHovered && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 8 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  {prod.inStock ? (
-                    <button
-                      type="button"
-                      onClick={handleQuickAdd}
-                      className="w-full bg-black/95 hover:bg-black backdrop-blur-xs text-white py-2 px-3 text-[10px] sm:text-[11px] font-mono uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-md active:scale-98"
-                    >
-                      {justAdded ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Added To Bag</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShoppingBag className="w-3 h-3 text-white" />
-                          <span>+ QUICK ADD</span>
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleNotifyMe}
-                      className="w-full bg-black/85 hover:bg-black backdrop-blur-xs text-white py-2 px-3 text-[10px] sm:text-[11px] font-mono uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Bell className="w-3 h-3 text-red-500" />
-                      <span>NOTIFY ME WHEN BACK</span>
-                    </button>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+          {/* Bottom Actions Bar (always usable on touch/keyboard; hover reveals smoothly on desktop) */}
+          <div className={`absolute inset-x-0 bottom-0 z-30 p-2 pointer-events-auto transition-all duration-200 ${isHovered ? 'opacity-100 translate-y-0' : 'opacity-100 translate-y-0 sm:opacity-0 sm:translate-y-2 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 sm:group-focus-within:opacity-100 sm:group-focus-within:translate-y-0'}`}>
+            {prod.inStock ? (
+              <button
+                type="button"
+                onClick={handleQuickAdd}
+                className="w-full bg-black/95 hover:bg-black backdrop-blur-xs text-white py-2 px-3 text-[10px] sm:text-[11px] font-mono uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-md active:scale-98"
+              >
+                {justAdded ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Added To Bag</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="w-3 h-3 text-white" />
+                    <span>+ QUICK ADD</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleNotifyMe}
+                className="w-full bg-black/85 hover:bg-black backdrop-blur-xs text-white py-2 px-3 text-[10px] sm:text-[11px] font-mono uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Bell className="w-3 h-3 text-red-500" />
+                <span>NOTIFY ME WHEN BACK</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Title & Pricing */}
-        <div onClick={navigateToProduct} className="cursor-pointer">
+        <Link href={`/products/${prod.slug}`} className="block cursor-pointer">
           <div className="flex items-baseline justify-between gap-2 font-mono text-[11px] sm:text-xs">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
@@ -281,7 +273,7 @@ function ShopProductCard({
             {prod.subCategory ? `${prod.subCategory} • ` : ''}
             {regionalizeProductText(prod.spec, regionInfo?.region) || 'Pure Leather Piece'}
           </p>
-        </div>
+        </Link>
       </div>
     </article>
   );
@@ -313,23 +305,32 @@ function ShopAll() {
   const [priceRange, setPriceRange] = useState<PriceFilter>('all');
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(48);
+  const [fetchError, setFetchError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
+    let alive = true;
     const fetchCatalog = async () => {
+      setFetchError(false);
       try {
         const res = await fetch('/api/products', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Catalog request failed (${res.status})`);
         const data = await res.json();
-        if (data.products) {
+        if (alive && data.products) {
           setProducts(data.products);
         }
       } catch (err) {
         console.error('Failed to fetch store products:', err);
+        if (alive) setFetchError(true);
       } finally {
-        setIsLoading(false);
+        if (alive) setIsLoading(false);
       }
     };
     fetchCatalog();
-  }, []);
+    return () => {
+      alive = false;
+    };
+  }, [retryTick]);
 
   const regionalProducts = useMemo(
     () => products.filter((item) => isAvailableInRegion(item, regionInfo?.region)),
@@ -475,7 +476,7 @@ function ShopAll() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-20 sm:pb-32 overflow-x-hidden">
@@ -720,6 +721,22 @@ function ShopAll() {
             <div className="py-24 flex flex-col items-center justify-center font-mono text-xs text-neutral-400">
               <Loader2 className="w-7 h-7 animate-spin text-red-600 mb-2" />
               <span>Fetching handcrafted leather collection from Kanpur Atelier...</span>
+            </div>
+          ) : fetchError && products.length === 0 ? (
+            <div role="alert" className="p-16 border border-red-200 bg-white text-center font-mono space-y-4">
+              <p className="text-sm uppercase text-red-700 font-bold">
+                Unable to load the catalog right now. Please try again.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLoading(true);
+                  setRetryTick((t) => t + 1);
+                }}
+                className="px-6 py-3 bg-black text-white text-xs uppercase font-bold tracking-wider hover:bg-neutral-800 cursor-pointer"
+              >
+                Retry
+              </button>
             </div>
           ) : filteredProducts.length === 0 ? (
             <div className="p-16 border border-black/10 bg-white text-center font-mono">

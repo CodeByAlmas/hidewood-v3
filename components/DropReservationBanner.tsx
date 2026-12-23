@@ -127,6 +127,7 @@ export default function DropReservationBanner() {
                   type="email"
                   required
                   autoComplete="email"
+                  aria-label="Email address for early access"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your email for early access..."

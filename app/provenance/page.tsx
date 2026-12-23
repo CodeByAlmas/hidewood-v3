@@ -4,6 +4,7 @@ import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import { motion, useScroll, useTransform } from 'framer-motion';
 import { ArrowLeft } from 'lucide-react';
+import { serializeJsonLd } from '@/lib/format';
 
 const PATINA_STAGES = [
   {
@@ -87,10 +88,10 @@ export default function ProvenancePage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
-      <div
+      <main
         ref={containerRef}
         className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-20 sm:pb-32 overflow-x-hidden"
       >
@@ -363,7 +364,7 @@ export default function ProvenancePage() {
             </div>
           </div>
         </section>
-      </div>
+      </main>
     </>
   );
 }

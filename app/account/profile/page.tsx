@@ -99,7 +99,7 @@ export default function ProfilePage() {
 
       <section className="bg-white border border-black/10 p-5 sm:p-6 space-y-4 max-w-xl">
         <h2 className="font-mono text-xs uppercase font-bold pb-3 border-b border-black/10">Your data</h2>
-        <p className="text-xs font-sans text-neutral-700 leading-relaxed">You can download everything we hold about you (profile, addresses, orders) as a file at any time.</p>
+        <p className="text-xs font-sans text-neutral-700 leading-relaxed">You can download everything we hold about you (profile, addresses, verified phones, orders, returns, and drop requests) as a file at any time.</p>
         <a href="/api/account/export" download className="inline-flex items-center gap-2 border border-black px-5 py-2.5 text-xs font-mono font-bold uppercase hover:bg-black hover:text-white">
           <Download className="w-4 h-4" /> Download my data
         </a>

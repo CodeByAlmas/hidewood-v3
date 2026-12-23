@@ -5,8 +5,11 @@ import React from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowUpRight, Building2, Check } from 'lucide-react';
+import { useRegion } from '@/context/RegionContext';
 
 export default function CorporateGiftingSection() {
+  const { region } = useRegion();
+  const isGlobal = region === 'GLOBAL';
   return (
     <section
       aria-label="Corporate Gifting & Bulk Orders"
@@ -30,7 +33,7 @@ export default function CorporateGiftingSection() {
 
           <div className="flex items-center gap-3 font-mono text-[10px] sm:text-xs">
             <span className="text-neutral-500 font-medium">
-              GST Invoicing &bull; Custom Logo Stamping
+              {isGlobal ? 'Commercial Export Invoicing' : 'GST Invoicing'} &bull; Custom Logo Stamping
             </span>
             <Link
               href="/corporate-gifting"
@@ -100,8 +103,8 @@ export default function CorporateGiftingSection() {
                 {[
                   'Clean Logo Stamping (Gold / Blind)',
                   'Premium Ready-to-Gift Packaging',
-                  'Fast Delivery Across India',
-                  'Full GST Input Credit Invoice',
+                  isGlobal ? 'Tracked Worldwide Air Dispatch' : 'Fast Delivery Across India',
+                  isGlobal ? 'Export Commercial Documentation' : 'Full GST Input Credit Invoice',
                 ].map((feat, idx) => (
                   <div key={idx} className="flex items-center gap-2 p-2 bg-white border border-black/10">
                     <Check className="w-3.5 h-3.5 text-red-600 shrink-0" />
@@ -118,7 +121,7 @@ export default function CorporateGiftingSection() {
                   WHOLESALE RATES AVAILABLE
                 </span>
                 <span className="font-mono text-sm sm:text-base font-bold text-black">
-                  Starting ₹1,499 / Gift Set
+                  {isGlobal ? 'Custom Bulk Pricing Available' : 'Starting ₹1,499 / Gift Set'}
                 </span>
               </div>
 

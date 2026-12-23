@@ -15,6 +15,7 @@ import DropReservationBanner from '@/components/DropReservationBanner';
 import ComboSection from '@/components/ComboSection';
 import { useAtelierTransition } from '@/context/TransitionContext';
 import { useRegion } from '@/context/RegionContext';
+import { serializeJsonLd } from '@/lib/format';
 import { isAvailableInRegion } from '@/lib/storefrontRegion';
 
 interface Product {
@@ -23,6 +24,8 @@ interface Product {
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  hasColors?: boolean;
+  colors?: { name: string; hex: string }[];
   availability?: {
     perSize?: boolean;
     sizes?: Record<string, number | null>;
@@ -42,6 +45,8 @@ interface ApiProductSummary {
   price: number;
   priceUsd?: number | null;
   sizes?: string[];
+  hasColors?: boolean;
+  colors?: { name: string; hex: string }[];
   availability?: {
     perSize?: boolean;
     sizes?: Record<string, number | null>;
@@ -81,10 +86,14 @@ export default function HomeClient() {
         if (data.products && Array.isArray(data.products)) {
           const mapped: Product[] = (data.products as ApiProductSummary[]).map((p) => ({
             id: p.slug || p.id,
+            productId: p.id,
+            slug: p.slug || p.id,
             name: p.name,
             price: p.price,
             priceUsd: p.priceUsd ?? null,
             sizes: Array.isArray(p.sizes) ? p.sizes : [],
+            hasColors: Boolean(p.hasColors),
+            colors: Array.isArray(p.colors) ? p.colors : [],
             availability: p.availability,
             badge: p.isNewArrival ? 'New Drop' : (p.featuredSale ? 'Special Price' : ''),
             category: p.subCategory || p.category,
@@ -130,7 +139,7 @@ export default function HomeClient() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(homeSchema) }}
       />
 
       <div className="w-full bg-[#F8F8F6] text-[#111111] antialiased selection:bg-black selection:text-white overflow-x-hidden">

@@ -56,10 +56,13 @@ export function proxy(request: NextRequest) {
       allowed = site === 'same-origin' || site === 'none';
     }
     if (!allowed) {
-      return new NextResponse(JSON.stringify({ error: 'Untrusted origin' }), {
-        status: 403,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return applySecurityHeaders(
+        new NextResponse(JSON.stringify({ error: 'Untrusted origin' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+        true
+      );
     }
   }
 

@@ -9,7 +9,10 @@ import {
   regionalizeProductText,
   resolveSupportEmail,
 } from '@/lib/storefrontRegion';
-import { GLOBAL_CURRENCIES } from '@/lib/currency';
+import { GLOBAL_CURRENCIES, usdToMinor } from '@/lib/currency';
+import { serializeJsonLd } from '@/lib/format';
+import { canonicalCartKey, cleanItems, findQuoteLineForItem } from '@/store/useCartStore';
+import { comboInputSchema, comboUpdateSchema } from '@/lib/comboSchema';
 
 let passed = 0;
 let failed = 0;
@@ -161,6 +164,106 @@ check('Phase C.2.1 DEF-03: TiltedTilesReviews omits COD/India-pincode copy outsi
   assert.match(tiles, /title:\s*'Server-Verified Checkout'/);
   assert.match(tiles, /INDIA_CHECKOUT_TILE[\s\S]*location:\s*'Razorpay & COD'[\s\S]*eligible India pincodes also support SMS-verified Cash on Delivery/);
   assert.match(tiles, /region === 'IN'\s*\?\s*\[INDIA_CHECKOUT_TILE,\s*\.\.\.STANDARDS_COL_3\.slice\(1\)\]\s*:\s*STANDARDS_COL_3/);
+});
+
+check('Tier 5 FUNC-C1 & FUNC-B1: cart key normalization, cleanItems deduplication, color preservation & quote line match', () => {
+  assert.equal(canonicalCartKey('prod_1', '32', 'Chestnut Brown'), 'prod_1::32::chestnut brown');
+  assert.equal(canonicalCartKey('prod_1', 'Free Size', null), 'prod_1::free size');
+
+  // Legacy quick-add item + PDP item sharing slug/productKey merge on cleanItems while differing colors remain separate
+  const cleaned = cleanItems([
+    { id: 'prod_1::quick', productKey: 'prod_1', slug: 'bridle-belt', size: '32', quantity: 2, price: 2499, name: 'Bridle Belt', image: '/belt-macro.png', category: 'Belts' },
+    { id: 'bridle-belt::32', productKey: 'bridle-belt', slug: 'bridle-belt', size: '32', quantity: 1, price: 2499, name: 'Bridle Belt', image: '/belt-macro.png', category: 'Belts' },
+    { id: 'prod_1::32::Black', productKey: 'prod_1', slug: 'bridle-belt', color: 'Black', size: '32', quantity: 1, price: 2499, name: 'Bridle Belt (Black)', image: '/belt-macro.png', category: 'Belts' },
+  ]);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].quantity, 3);
+  assert.equal(cleaned[0].color, null);
+  assert.equal(cleaned[1].color, 'Black');
+
+  // Quote matching uses productId or productSlug + size + color even if lines length differs
+  const serverLines = [
+    { productId: 'prod_1', productSlug: 'bridle-belt', size: '32', color: null, unitMinor: 249900 },
+    { productId: 'prod_1', productSlug: 'bridle-belt', size: '32', color: 'Black', unitMinor: 249900 },
+  ];
+  assert.equal(findQuoteLineForItem(serverLines, cleaned[1])?.color, 'Black');
+  assert.equal(findQuoteLineForItem(serverLines, { id: 'bridle-belt::32', productKey: 'bridle-belt', size: '32' })?.productId, 'prod_1');
+});
+
+check('Tier 5 FUNC-C2 & FUNC-F2: minor-unit USD rounding and comboPrice <= originalPrice enforcement', () => {
+  const unitMinor = usdToMinor(45, 'AED', { AED: 3.6725 }); // Math.round(45 * 3.6725 * 100) = 16526 -> 165.26
+  assert.equal((unitMinor * 3) / 100, 495.78);
+  assert.equal(comboInputSchema.safeParse({ title: 'Gift Set', originalPrice: 5000, comboPrice: 5500, image: '/belt-macro.png' }).success, false);
+  assert.equal(comboInputSchema.safeParse({ title: 'Gift Set', originalPrice: 5000, comboPrice: 4500, image: '/belt-macro.png' }).success, true);
+  assert.equal(comboUpdateSchema.safeParse({ originalPrice: 3000, comboPrice: 3500 }).success, false);
+});
+
+check('Tier 5/6/7 source regressions: Admin UI, Footer links/no-h1, GLOBAL corporate copy & a11y landmarks', () => {
+  const footer = readSource('components/Footer.tsx');
+  assert.equal(footer.includes('<motion.h1'), false);
+  assert.match(footer, /<motion\.p/);
+  assert.match(footer, /href="\/returns"[\s\S]*Craftsmanship Warranty/);
+  assert.match(footer, /href="\/shipping-policy"[\s\S]*Shipping &amp; Return Policy/);
+  assert.match(footer, /href=\{\`\/products\?category=\$\{encodeURIComponent\(entry\.filter\)\}\`\}/);
+
+  const corpSection = readSource('components/CorporateGiftingSection.tsx');
+  assert.match(corpSection, /isGlobal \? 'Tracked Worldwide Air Dispatch' : 'Fast Delivery Across India'/);
+  assert.match(corpSection, /isGlobal \? 'Custom Bulk Pricing Available' : 'Starting ₹1,499 \/ Gift Set'/);
+
+  const corpPage = readSource('app/corporate-gifting/page.tsx');
+  assert.equal(/\balert\(/.test(corpPage), false);
+  assert.match(corpPage, /info\.contact\.whatsapp\.replace\(\/\\D\/g,\s*''\)/);
+
+  const adminDash = readSource('components/admin/AdminMasterDashboard.tsx');
+  assert.equal(adminDash.includes('+91 9999999999'), false);
+  assert.match(adminDash, /onClick=\{openCreateComboModal\}/);
+  assert.match(adminDash, /visibleProductCount < products\.length/);
+
+  const orderDetail = readSource('app/hw-internal-panel/orders/[id]/page.tsx');
+  assert.match(orderDetail, /d\.missingInvoice[\s\S]*Issue Invoice/);
+
+  for (const rel of ['app/cart/page.tsx', 'app/products/[slug]/page.tsx', 'app/provenance/page.tsx']) {
+    assert.match(readSource(rel), /<main\b/, `Expected <main> landmark in ${rel}`);
+  }
+});
+
+check('D.2A.2 JSON-LD: serializeJsonLd neutralizes <, </script>, mixed-case </SCRIPT>, and <!-- across all 10 JSON-LD tags', () => {
+  const payloads = [
+    '<',
+    '</script><script>alert(1)</script>',
+    '</SCRIPT><img src=x onerror=alert(1)>',
+    '</sCrIpT>',
+    '<!-- comment breakout -->',
+  ];
+  for (const payload of payloads) {
+    const out = serializeJsonLd({
+      '@type': 'Product',
+      name: `Bridle ${payload} Belt`,
+      description: payload,
+      nested: [{ title: payload }],
+    });
+    assert.equal(out.includes('<'), false, `Unexpected unescaped < in ${out}`);
+    assert.equal(out.includes('<!--'), false, `Unexpected HTML comment start in ${out}`);
+    assert.equal(/<\/script>/i.test(out), false, `Unexpected closing script tag in ${out}`);
+  }
+
+  const jsonLdFiles = [
+    'app/products/[slug]/page.tsx',
+    'app/corporate-gifting/page.tsx',
+    'app/contact/page.tsx',
+    'app/favorites/page.tsx',
+    'app/provenance/page.tsx',
+    'app/reservation/page.tsx',
+    'components/HomeClient.tsx',
+    'components/LifestyleBanners.tsx',
+    'components/ComboSection.tsx',
+    'components/ProductsClient.tsx',
+  ];
+  for (const rel of jsonLdFiles) {
+    const src = readSource(rel);
+    assert.match(src, /serializeJsonLd\(/, `${rel} must use serializeJsonLd()`);
+    assert.equal(/type=["']application\/ld\+json["'][\s\S]{0,160}JSON\.stringify\(/.test(src), false, `${rel} must not pass raw JSON.stringify into JSON-LD`);
+  }
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);

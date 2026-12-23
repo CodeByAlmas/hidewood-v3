@@ -18,6 +18,7 @@ import { useFavoriteStore, FavoriteItem } from '@/store/useFavoriteStore';
 import { useCartHydrated } from '@/hooks/useCartHydrated';
 import { useRegion } from '@/context/RegionContext';
 import { useAuth } from '@/context/AuthContext';
+import { serializeJsonLd } from '@/lib/format';
 
 function FavoriteCard3D({
   item,
@@ -162,7 +163,7 @@ export default function FavoritesPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(favoriteSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(favoriteSchema) }}
       />
 
       <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-20 sm:pb-32 overflow-x-hidden">

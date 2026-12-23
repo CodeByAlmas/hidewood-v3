@@ -113,6 +113,15 @@ export default function Preloader({ onComplete }: PreloaderProps) {
   }, []);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      if (!hasCompletedRef.current) {
+        hasCompletedRef.current = true;
+        setCounter(100);
+        onComplete();
+      }
+      return;
+    }
+
     if (startTimeRef.current === null) {
       startTimeRef.current = performance.now();
     }

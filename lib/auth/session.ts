@@ -29,6 +29,8 @@ export class AuthError extends Error {
   }
 }
 
+const MAX_ACTIVE_SESSIONS = 10;
+
 export async function createSession(userId: string, meta: { ip?: string; userAgent?: string | null } = {}) {
   const token = randomToken(32);
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
@@ -41,6 +43,15 @@ export async function createSession(userId: string, meta: { ip?: string; userAge
       userAgent: meta.userAgent ? meta.userAgent.slice(0, 200) : null,
     },
   });
+  const extra = await prisma.session.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    skip: MAX_ACTIVE_SESSIONS,
+    select: { id: true },
+  });
+  if (extra.length > 0) {
+    await prisma.session.deleteMany({ where: { id: { in: extra.map((s) => s.id) } } });
+  }
   return { token, expires };
 }
 

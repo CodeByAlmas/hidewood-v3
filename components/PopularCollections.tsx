@@ -24,7 +24,7 @@ const STYLES: StyleCollection[] = [
     tagline: 'Slim 32mm profile for trousers & bespoke tailoring',
     priceFrom: 5499,
     badge: 'Formal Classic',
-    link: '/products',
+    link: '/products?category=Full-Grain%20Belts',
     images: [
       'https://images.unsplash.com/photo-1624222247344-550fb60583dc?q=80&w=900&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?q=80&w=900&auto=format&fit=crop',
@@ -36,7 +36,7 @@ const STYLES: StyleCollection[] = [
     tagline: 'Thick 40mm solid leather with heavy brass roller buckle',
     priceFrom: 5499,
     badge: 'Everyday Heavy',
-    link: '/products',
+    link: '/products?category=Full-Grain%20Belts',
     images: [
       '/belt-macro.png',
       '/AtelierFresh.png',
@@ -48,7 +48,7 @@ const STYLES: StyleCollection[] = [
     tagline: 'Slim bifold wallets, card cases & MagSafe phone covers',
     priceFrom: 3499,
     badge: 'Daily Carry',
-    link: '/products',
+    link: '/products?category=Wallets%20%26%20Carry',
     images: [
       'https://images.unsplash.com/photo-1627123424574-724758594e93?q=80&w=900&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1585060544812-6b45742d762f?q=80&w=900&auto=format&fit=crop',
@@ -60,7 +60,7 @@ const STYLES: StyleCollection[] = [
     tagline: 'Heavy-duty leather weekender duffles & backpacks',
     priceFrom: 18499,
     badge: 'Travel Gear',
-    link: '/products',
+    link: '/products?category=Wallets%20%26%20Carry',
     images: [
       'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?q=80&w=900&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?q=80&w=900&auto=format&fit=crop',

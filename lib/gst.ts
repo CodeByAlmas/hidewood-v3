@@ -279,7 +279,13 @@ export function buildCreditNoteData(original: InvoiceData, refundMinor: number, 
     originalInvoiceDate: original.issuedAt,
     lines,
     totals: sumTotals(lines),
-    notes: [`Credit note against invoice ${original.number} dated ${original.issuedAt.slice(0, 10)}.`, ...original.notes.filter((n) => n.startsWith('Supply meant'))],
+    notes: [
+      `Credit note against invoice ${original.number} dated ${original.issuedAt.slice(0, 10)}.`,
+      ...(refundMinor < original.totals.totalMinor
+        ? ['Partial credit note: tax and line totals are allocated proportionally to the refunded amount.']
+        : []),
+      ...original.notes.filter((n) => n.startsWith('Supply meant')),
+    ],
   };
 }
 

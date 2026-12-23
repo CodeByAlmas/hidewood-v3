@@ -393,6 +393,35 @@ export async function finalizeRefund(
   gatewayRefundId?: string,
   opts?: { capMinor?: number }
 ): Promise<boolean> {
+  let resolvedReviewCapMinor: number | undefined;
+  if (opts?.capMinor === undefined) {
+    const preRef = await prisma.refund.findUnique({
+      where: { id: refundId },
+      select: {
+        status: true,
+        idempotencyKey: true,
+        gateway: true,
+        order: { select: { status: true, paidAt: true, paymentGateway: true, paymentId: true, currency: true } },
+      },
+    });
+    if (
+      preRef &&
+      preRef.status !== 'PROCESSED' &&
+      !isStray(preRef) &&
+      preRef.gateway !== 'MANUAL' &&
+      preRef.order.paymentId &&
+      (!preRef.order.paidAt || preRef.order.status === 'PAYMENT_REVIEW')
+    ) {
+      // Let transient gateway lookup errors propagate so webhooks return 500 and retry instead of substituting totalAmount.
+      const cap = await resolveCapturedPayment({
+        paymentGateway: preRef.order.paymentGateway,
+        paymentId: preRef.order.paymentId,
+        currency: preRef.order.currency,
+      });
+      resolvedReviewCapMinor = cap.capMinor;
+    }
+  }
+
   const done = await prisma.$transaction(async (tx) => {
     const existing = await tx.refund.findUnique({ where: { id: refundId } });
     if (!existing) return null;
@@ -421,15 +450,16 @@ export async function finalizeRefund(
       .reduce((s, x) => s + toMinor(x.amount), 0);
 
     const sameOrderCurrency = existing.currency.toUpperCase() === o.currency.toUpperCase();
+    const effectiveCapMinor = opts?.capMinor ?? resolvedReviewCapMinor;
     const orderCapMinor =
-      opts?.capMinor ??
+      effectiveCapMinor ??
       (o.status === 'PAYMENT_REVIEW' || !sameOrderCurrency
         ? Math.max(toMinor(o.totalAmount), processedTotalMinor)
         : toMinor(o.totalAmount));
 
     const overCap = processedTotalMinor > orderCapMinor;
     const recordedMinor = Math.min(processedTotalMinor, orderCapMinor);
-    const full = recordedMinor >= orderCapMinor && (!o.paidAt || recordedMinor >= toMinor(o.totalAmount) || o.status === 'PAYMENT_REVIEW' || Boolean(opts?.capMinor));
+    const full = recordedMinor >= orderCapMinor && (!o.paidAt || recordedMinor >= toMinor(o.totalAmount) || o.status === 'PAYMENT_REVIEW' || Boolean(effectiveCapMinor));
 
     await tx.order.update({
       where: { id: o.id },

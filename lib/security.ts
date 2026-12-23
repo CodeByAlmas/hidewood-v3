@@ -4,9 +4,13 @@ let warned = false;
 
 /** Server secret used to sign / hash OTPs and tokens. Required (32+ chars) in production. */
 export function appSecret(): string {
-  const s = process.env.APP_SECRET || process.env.ADMIN_SESSION_SECRET || '';
-  if (s.length >= 32) return s;
-  if (process.env.NODE_ENV === 'production') throw new Error('APP_SECRET is not configured (needs 32+ random characters)');
+  const raw = process.env.APP_SECRET || '';
+  if (raw.length >= 32) return raw;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('APP_SECRET is not configured (needs 32+ random characters)');
+  }
+  const fallback = process.env.ADMIN_SESSION_SECRET || '';
+  if (fallback.length >= 32) return fallback;
   if (!warned) {
     warned = true;
     console.warn('[security] APP_SECRET missing - using an insecure development secret');

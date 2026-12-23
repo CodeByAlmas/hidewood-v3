@@ -151,11 +151,11 @@ export default function Footer() {
             </h4>
             <ul className="space-y-2.5 text-xs sm:text-sm font-semibold tracking-tight uppercase">
               {[
-                { label: 'Formal & Casual Belts', category: 'full-grain belts' },
-                { label: 'Wallets & Cardholders', category: 'wallets & carry' },
-                { label: 'Travel Duffels & Bags', category: 'wallets & carry' },
-                { label: 'Pure Leather Jackets', category: 'outerwear atelier' },
-                { label: 'Handcrafted Shoes', category: 'welted footwear', regionalOptional: true },
+                { label: 'Formal & Casual Belts', category: 'full-grain belts', filter: 'Full-Grain Belts' },
+                { label: 'Wallets & Cardholders', category: 'wallets & carry', filter: 'Wallets & Carry' },
+                { label: 'Travel Duffels & Bags', category: 'wallets & carry', filter: 'Wallets & Carry' },
+                { label: 'Pure Leather Jackets', category: 'outerwear atelier', filter: 'Outerwear Atelier' },
+                { label: 'Handcrafted Shoes', category: 'welted footwear', regionalOptional: true, filter: 'Welted Footwear' },
               ]
                 .filter((entry) => {
                   if (!entry.regionalOptional) return true;
@@ -166,7 +166,7 @@ export default function Footer() {
                 .map((entry) => (
                 <li key={entry.label}>
                   <Link
-                    href="/products"
+                    href={`/products?category=${encodeURIComponent(entry.filter)}`}
                     className="group inline-flex items-center gap-1 text-neutral-300 hover:text-white transition-colors"
                   >
                     <span>{entry.label}</span>
@@ -203,7 +203,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link
-                  href="/terms"
+                  href="/returns"
                   className="group inline-flex items-center gap-1 text-neutral-300 hover:text-white transition-colors"
                 >
                   <span>Craftsmanship Warranty</span>
@@ -212,7 +212,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link
-                  href="/terms"
+                  href="/shipping-policy"
                   className="group inline-flex items-center gap-1 text-neutral-300 hover:text-white transition-colors"
                 >
                   <span>Shipping &amp; Return Policy</span>
@@ -281,12 +281,12 @@ export default function Footer() {
               100% REAL LEATHER &bull; BUILT TO LAST GENERATIONS
             </span>
 
-            <motion.h1
+            <motion.p
               style={{ translateZ: textTranslateZ }}
               className="text-[17vw] leading-[0.82] font-black uppercase tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-white via-neutral-300 to-neutral-700"
             >
               HIDEWOOD
-            </motion.h1>
+            </motion.p>
 
             <div className="opacity-15 blur-xs text-[17vw] leading-[0.82] font-black uppercase tracking-tighter text-white -scale-y-100 select-none pointer-events-none mt-[-2vw]">
               HIDEWOOD

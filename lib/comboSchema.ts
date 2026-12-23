@@ -28,7 +28,7 @@ const safeHref = z
   .max(200)
   .refine((v) => v.startsWith('/') && !v.startsWith('//'), 'Destination path must start with /');
 
-export const comboInputSchema = z.object({
+const baseComboSchema = z.object({
   title: cleanText(120).min(2, 'Title must be at least 2 characters'),
   subTitle: cleanText(240).default(''),
   originalPrice: money,
@@ -43,4 +43,14 @@ export const comboInputSchema = z.object({
   sortOrder: z.coerce.number().int().min(-1000).max(10000).default(0),
 });
 
-export const comboUpdateSchema = comboInputSchema.partial();
+export const comboInputSchema = baseComboSchema.refine((d) => d.comboPrice <= d.originalPrice, {
+  message: 'Combo price cannot exceed original price',
+  path: ['comboPrice'],
+});
+
+export const comboUpdateSchema = baseComboSchema
+  .partial()
+  .refine(
+    (d) => d.comboPrice === undefined || d.originalPrice === undefined || d.comboPrice <= d.originalPrice,
+    { message: 'Combo price cannot exceed original price', path: ['comboPrice'] }
+  );

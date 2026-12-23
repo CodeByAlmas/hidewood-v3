@@ -1,4 +1,5 @@
 // Integration-test harness: real PostgreSQL, real route handlers, fake outside world (Razorpay / Stripe / Shiprocket / e-mail / SMS).
+import './bootstrapTestEnv';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { prisma } from '@/lib/prisma';
@@ -48,6 +49,7 @@ export const world = {
   rzpRefundFail: false,
   rzpRefundTimeout: false,
   rzpRefundListFail: false,
+  rzpRefundStatus: 'processed' as 'processed' | 'pending',
   srFail: null as string | null, // 'awb' | 'create' | 'pickup' ...
   srOrders: 0,
   srCancels: [] as number[],
@@ -69,6 +71,7 @@ export function resetWorld() {
   world.rzpRefundFail = false;
   world.rzpRefundTimeout = false;
   world.rzpRefundListFail = false;
+  world.rzpRefundStatus = 'processed';
   world.srFail = null;
   world.srOrders = 0;
   world.srCancels = [];
@@ -130,7 +133,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
         id: 'rfnd_' + rid(),
         payment_id: pid,
         amount: body.amount,
-        status: 'processed',
+        status: world.rzpRefundStatus || 'processed',
         key,
         notes: body.notes,
         created_at: Math.floor(Date.now() / 1000),

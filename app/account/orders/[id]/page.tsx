@@ -391,6 +391,7 @@ function CancelPanel({ order, onDone }: { order: OrderView; onDone: (msg: string
                 : 'No payment has been made for this order, so nothing needs to be refunded.'}
           </p>
           <textarea
+            aria-label="Cancellation reason (optional)"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             maxLength={200}
@@ -487,8 +488,8 @@ function ReturnPanel({ order, onDone }: { order: OrderView; onDone: (msg: string
             })}
           </ul>
           <div>
-            <label className="block text-[10px] font-mono uppercase text-neutral-600 mb-1 font-semibold">Reason</label>
-            <select value={reason} onChange={(e) => setReason(e.target.value)} className="w-full border border-black/20 p-2.5 text-sm sm:text-xs bg-white">
+            <label htmlFor="return-reason" className="block text-[10px] font-mono uppercase text-neutral-600 mb-1 font-semibold">Reason</label>
+            <select id="return-reason" value={reason} onChange={(e) => setReason(e.target.value)} className="w-full border border-black/20 p-2.5 text-sm sm:text-xs bg-white">
               {RETURN_REASONS.map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -497,8 +498,8 @@ function ReturnPanel({ order, onDone }: { order: OrderView; onDone: (msg: string
             </select>
           </div>
           <div>
-            <label className="block text-[10px] font-mono uppercase text-neutral-600 mb-1 font-semibold">Details (optional)</label>
-            <textarea value={details} onChange={(e) => setDetails(e.target.value)} maxLength={1000} rows={3} className="w-full border border-black/20 p-2.5 text-sm sm:text-xs font-sans focus:outline-none focus:border-black" placeholder="Tell us what went wrong" />
+            <label htmlFor="return-details" className="block text-[10px] font-mono uppercase text-neutral-600 mb-1 font-semibold">Details (optional)</label>
+            <textarea id="return-details" value={details} onChange={(e) => setDetails(e.target.value)} maxLength={1000} rows={3} className="w-full border border-black/20 p-2.5 text-sm sm:text-xs font-sans focus:outline-none focus:border-black" placeholder="Tell us what went wrong" />
           </div>
           {error && (
             <p role="alert" className="text-xs font-mono text-red-600">

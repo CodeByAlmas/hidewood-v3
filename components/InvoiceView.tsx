@@ -245,7 +245,7 @@ export default function InvoiceView({ invoice, showPrint = true }: { invoice: In
           </div>
           <div>
             <div className="text-[10px] font-mono uppercase text-neutral-500 mb-1">Place of supply</div>
-            <div className="font-bold">{d.placeOfSupply}{d.buyer.stateCode && d.supply !== 'EXPORT' ? ` (${d.buyer.stateCode})` : ''}</div>
+            <div className="font-bold">{d.placeOfSupply}</div>
             <div className="text-neutral-700">
               {d.supply === 'INTRA' && 'Intra-state supply: CGST + SGST'}
               {d.supply === 'INTER' && 'Inter-state supply: IGST'}
@@ -279,7 +279,7 @@ export default function InvoiceView({ invoice, showPrint = true }: { invoice: In
                   <td className="border border-black/20 px-2 py-1.5">{l.description}</td>
                   <td className="border border-black/20 px-2 py-1.5 font-mono">{l.hsn}</td>
                   <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{l.qty}</td>
-                  <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{fmt(l.unitMinor, cur)}</td>
+                  <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{fmt(l.unitMinor, cur)}{isCredit && l.totalMinor < l.qty * l.unitMinor ? <div className="text-[9px] text-neutral-500">orig.</div> : null}</td>
                   <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{l.discountMinor ? fmt(l.discountMinor, cur) : '-'}</td>
                   <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{fmt(l.taxableMinor, cur)}</td>
                   {showCgst && <td className="border border-black/20 px-2 py-1.5 text-right font-mono">{fmt(l.cgstMinor, cur)}<div className="text-[9px] text-neutral-500">{l.rate / 2}%</div></td>}

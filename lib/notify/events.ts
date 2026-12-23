@@ -2,6 +2,7 @@ import { prisma } from '../prisma';
 import { config, siteUrl } from '../config';
 import { getAdminBasePath } from '../adminRoute';
 import { money, orderLabel } from '../format';
+import { maskEmail } from '../security';
 import { enqueue } from './outbox';
 import * as T from './templates';
 
@@ -9,15 +10,17 @@ import * as T from './templates';
 const load = (orderId: string) => prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
 
 export async function alertAdmin(subject: string, lines: string[], dedupeKey?: string, adminSubpath = '/orders') {
-  if (!config.adminAlertEmail) {
-    console.warn(`[admin alert - set ADMIN_ALERT_EMAIL to receive these] ${subject}: ${lines.join(' | ')}`);
+  const recipient = (process.env.ADMIN_ALERT_EMAIL || config.adminAlertEmail || '').trim();
+  if (!recipient) {
+    const redactedLines = lines.map((l) => l.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (em) => maskEmail(em)));
+    console.warn(`[admin alert - set ADMIN_ALERT_EMAIL to receive these] ${subject}: ${redactedLines.join(' | ')}`);
     return;
   }
   const base = getAdminBasePath();
   const cleanSub = adminSubpath.startsWith('/') ? adminSubpath : `/${adminSubpath}`;
   const link = base ? `${siteUrl('IN')}${base}${cleanSub}` : siteUrl('IN');
   const m = T.adminAlertEmail(subject, lines, link);
-  await enqueue({ to: config.adminAlertEmail, template: 'admin_alert', ...m, dedupeKey });
+  await enqueue({ to: recipient, template: 'admin_alert', ...m, dedupeKey });
 }
 
 export async function notifyOrderPlaced(orderId: string) {

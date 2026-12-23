@@ -3,6 +3,7 @@
 import { imgFallback } from '@/lib/imgFallback';
 import React, { useState } from 'react';
 import { useRegion } from '@/context/RegionContext';
+import { serializeJsonLd } from '@/lib/format';
 import Link from 'next/link';
 import Image from 'next/image';
 import {
@@ -87,10 +88,12 @@ export default function CorporateGiftingPage() {
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setSubmitError('');
 
     try {
       const res = await fetch('/api/corporate-inquiry', {
@@ -110,12 +113,12 @@ export default function CorporateGiftingPage() {
       if (res.ok) {
         setSubmitted(true);
       } else {
-        const data = await res.json();
-        alert(data.error || 'Submission failed. Please try again.');
+        const data = await res.json().catch(() => ({}));
+        setSubmitError(data.error || 'Submission failed. Please check your details and try again.');
       }
     } catch (err) {
       console.error('Inquiry error:', err);
-      alert('Network issue. Please try again shortly.');
+      setSubmitError('Network issue. Please try again shortly.');
     } finally {
       setIsSubmitting(false);
     }
@@ -139,14 +142,14 @@ export default function CorporateGiftingPage() {
     },
     description:
       'Custom corporate leather gifting in India. Handcrafted full-grain belts, wallets, and gift sets stamped with company logos.',
-    url: typeof window !== 'undefined' ? `${window.location.origin}/corporate-gifting` : undefined,
+    url: region === 'IN' ? 'https://hidewood.in/corporate-gifting' : 'https://hidewood.com/corporate-gifting',
   };
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(corporateSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(corporateSchema) }}
       />
 
       <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-24 px-4 sm:px-8 lg:px-12 overflow-x-hidden">
@@ -369,10 +372,10 @@ export default function CorporateGiftingPage() {
                 ) : null}
               </div>
 
-              {info?.contact?.whatsapp ? (
+              {info?.contact?.whatsapp && info.contact.whatsapp.replace(/\D/g, '') ? (
                 <div className="mt-8 pt-6 border-t border-white/10">
                   <a
-                    href={`https://wa.me/${info.contact.whatsapp}?text=${encodeURIComponent(
+                    href={`https://wa.me/${info.contact.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
                       'Hello HIDEWOOD team, I want to discuss a bulk corporate leather gifting order for our company.'
                     )}`}
                     target="_blank"
@@ -414,10 +417,11 @@ export default function CorporateGiftingPage() {
                 <form onSubmit={handleSubmit} className="space-y-4 font-mono text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-company" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Company Name *
                       </label>
                       <input
+                        id="cg-company"
                         type="text"
                         required
                         value={companyName}
@@ -428,10 +432,11 @@ export default function CorporateGiftingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-contact" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Contact Person Name *
                       </label>
                       <input
+                        id="cg-contact"
                         type="text"
                         required
                         value={contactPerson}
@@ -444,10 +449,11 @@ export default function CorporateGiftingPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-email" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Work Email *
                       </label>
                       <input
+                        id="cg-email"
                         type="email"
                         required
                         value={email}
@@ -458,10 +464,11 @@ export default function CorporateGiftingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-phone" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Phone / WhatsApp Number *
                       </label>
                       <input
+                        id="cg-phone"
                         type="tel"
                         required
                         value={phone}
@@ -474,10 +481,11 @@ export default function CorporateGiftingPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-qty" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Required Quantity
                       </label>
                       <select
+                        id="cg-qty"
                         value={quantity}
                         onChange={(e) => setQuantity(e.target.value)}
                         className="w-full bg-[#F8F8F6] border border-black/20 focus:border-black p-3 text-xs focus:outline-none cursor-pointer"
@@ -490,10 +498,11 @@ export default function CorporateGiftingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                      <label htmlFor="cg-budget" className="block text-[11px] uppercase text-black font-bold mb-1">
                         Estimated Budget
                       </label>
                       <select
+                        id="cg-budget"
                         value={budget}
                         onChange={(e) => setBudgetChoice(e.target.value)}
                         className="w-full bg-[#F8F8F6] border border-black/20 focus:border-black p-3 text-xs focus:outline-none cursor-pointer"
@@ -508,10 +517,11 @@ export default function CorporateGiftingPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] uppercase text-black font-bold mb-1">
+                    <label htmlFor="cg-notes" className="block text-[11px] uppercase text-black font-bold mb-1">
                       Event Date &amp; Item Details
                     </label>
                     <textarea
+                      id="cg-notes"
                       rows={3}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
@@ -519,6 +529,12 @@ export default function CorporateGiftingPage() {
                       className="w-full bg-[#F8F8F6] border border-black/20 focus:border-black p-3 text-xs focus:outline-none resize-none font-sans"
                     />
                   </div>
+
+                  {submitError && (
+                    <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-mono">
+                      {submitError}
+                    </div>
+                  )}
 
                   <button
                     type="submit"

@@ -83,6 +83,11 @@ export async function markOrderPaid(p: {
     }
 
     if (o.stockReleased) {
+      // Lock per-user order serialization BEFORE reserveStock so lock order matches placeOrder()
+      // (advisory lock -> stock rows -> coupon rows) and concurrent checkout + late revival cannot deadlock.
+      if (o.userId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('order:' || ${o.userId}))`;
+      }
       // the 36-minute hold expired before the money arrived: try to take the stock again
       const r = await reserveStock(tx, stockLines(o.items));
       if (!r.ok) {
@@ -162,7 +167,10 @@ export async function cancelOrder(
             : `An order that is ${ord.status} cannot be cancelled.`,
       } as const;
     }
-    const refundDue = ord.paymentMethod === 'ONLINE' && !!ord.paidAt && ord.status !== 'PAYMENT_REVIEW' && ord.status !== 'PENDING';
+    const refundDue =
+      ord.paymentMethod === 'ONLINE' &&
+      ord.status !== 'PENDING' &&
+      (Boolean(ord.paidAt) || (ord.status === 'PAYMENT_REVIEW' && Boolean(ord.paymentId)));
     await tx.order.update({
       where: { id: ord.id },
       data: {
@@ -185,7 +193,7 @@ export async function cancelOrder(
     const r = await createRefund({ orderId, reason: `Order cancelled: ${o.reason}`.slice(0, 200), initiatedBy: o.by });
     refunded = r.ok;
     refundNote = r.ok
-      ? `Your payment of ${money(out.order.totalAmount, out.order.currency)} is being refunded to the original payment method. It usually reaches you in 5-7 working days.`
+      ? `Your payment of ${money(r.refund.amount, r.refund.currency)} is being refunded to the original payment method. It usually reaches you in 5-7 working days.`
       : 'We could not start the refund automatically - our team has been alerted and will refund you manually.';
   }
   await notifyCancelled(orderId, refundNote).catch(() => {});

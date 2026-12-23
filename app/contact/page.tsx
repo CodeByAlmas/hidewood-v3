@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRegion } from '@/context/RegionContext';
+import { serializeJsonLd } from '@/lib/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -195,7 +196,7 @@ export default function ContactConciergePage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(contactSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(contactSchema) }}
       />
 
       <main className="min-h-screen bg-[#F8F8F6] text-[#111111] antialiased select-none pt-24 sm:pt-32 pb-20 sm:pb-32 overflow-x-hidden">
@@ -313,10 +314,11 @@ export default function ContactConciergePage() {
                 <form onSubmit={handleSubmit} className="space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                      <label htmlFor="contact-name" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                         Your Full Name *
                       </label>
                       <input
+                        id="contact-name"
                         type="text"
                         name="fullName"
                         required
@@ -328,10 +330,11 @@ export default function ContactConciergePage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                      <label htmlFor="contact-email" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                         Email Address *
                       </label>
                       <input
+                        id="contact-email"
                         type="email"
                         name="email"
                         required
@@ -345,10 +348,11 @@ export default function ContactConciergePage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="sm:col-span-1">
-                      <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                      <label htmlFor="contact-topic" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                         Inquiry Topic
                       </label>
                       <select
+                        id="contact-topic"
                         name="topic"
                         value={formData.topic}
                         onChange={handleInputChange}
@@ -363,10 +367,11 @@ export default function ContactConciergePage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                      <label htmlFor="contact-phone" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                         Phone Number
                       </label>
                       <input
+                        id="contact-phone"
                         type="tel"
                         name="phone"
                         value={formData.phone}
@@ -377,10 +382,11 @@ export default function ContactConciergePage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                      <label htmlFor="contact-waist" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                         Waist Size (Inches)
                       </label>
                       <input
+                        id="contact-waist"
                         type="text"
                         name="waistSize"
                         value={formData.waistSize}
@@ -392,10 +398,11 @@ export default function ContactConciergePage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
+                    <label htmlFor="contact-message" className="block text-[11px] font-mono uppercase text-black font-semibold mb-1.5">
                       Your Message or Question
                     </label>
                     <textarea
+                      id="contact-message"
                       name="message"
                       rows={4}
                       value={formData.message}

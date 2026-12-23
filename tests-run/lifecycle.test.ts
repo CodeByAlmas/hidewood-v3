@@ -652,6 +652,122 @@ async function main() {
     assert.equal((await fresh(oLock.id)).shiprocketStatus, newerLock, 'rejected worker must never clear another active lock');
   });
 
+  await test('FUNC-D3 & FUNC-F1: InvoiceView omits duplicate stateCode, partial credit notes explain proration, and concurrent reclaimCoupon enforces perUserLimit', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const invView = fs.readFileSync(path.join(process.cwd(), 'components/InvoiceView.tsx'), 'utf8');
+    assert.equal(invView.includes('{d.placeOfSupply}{d.buyer.stateCode'), false, 'Duplicate stateCode suffix must be removed');
+    assert.match(invView, /<div className="font-bold">\{d\.placeOfSupply\}<\/div>/);
+
+    const { buildInvoiceData, buildCreditNoteData } = await import('@/lib/gst');
+    const orig = buildInvoiceData(
+      {
+        orderLabel: 'HW000001',
+        createdAt: new Date('2026-12-01T09:00:00Z'),
+        region: 'IN',
+        currency: 'INR',
+        paymentMethod: 'ONLINE',
+        customerName: 'Asha',
+        customerEmail: 'asha@example.com',
+        customerPhone: '+919876543210',
+        shippingFee: 0,
+        codFee: 0,
+        discount: 0,
+        shippingAddr: { name: 'Asha', address: '12 MG Road', city: 'Mumbai', state: 'Maharashtra', pincode: '400001', country: 'IN' },
+        items: [{ name: 'Belt', size: 'Free Size', hsnCode: '4203', gstRate: 18, price: 1000, quantity: 1 }],
+      },
+      'TAX_INVOICE',
+      'INV/26-27/000001',
+      new Date('2026-12-01T10:00:00Z')
+    );
+    assert.equal(orig.placeOfSupply, 'Maharashtra (27)');
+    const partialCn = buildCreditNoteData(orig, 50000, 'CN/26-27/000001', new Date('2026-12-02T10:00:00Z'));
+    assert.equal(partialCn.notes.some((n) => /Partial credit note/i.test(n)), true);
+
+    // Concurrent late-payment reclaimCoupon + new checkout by same user respects perUserLimit=1
+    const user = await mkUser();
+    const p = await mkProduct({ price: 2000, pool: 5 });
+    const cpn = await prisma.coupon.create({
+      data: { code: 'F1RACE' + rid().toUpperCase(), type: 'PERCENT', percent: 10, usageLimit: 10, perUserLimit: 1, active: true },
+    });
+    const expired = await placeInOrder(user, p, 'Free Size', 1, { couponCode: cpn.code });
+    const { cancelUnpaid, markOrderPaid } = await import('@/lib/orders');
+    await cancelUnpaid(expired.id, 'PAYMENT_EXPIRED');
+    assert.equal((await fresh(expired.id)).status, 'CANCELLED');
+
+    const freshPayId = 'pay_f1_' + rid();
+    const [lateRes, newCheckout] = await Promise.all([
+      markOrderPaid({ orderId: expired.id, gateway: 'RAZORPAY', paymentId: freshPayId, amountMinor: Math.round(expired.totalAmount * 100), currency: 'INR' }),
+      checkout(user, { items: [item(p)], shippingDetails: addrIN(), paymentMethod: 'ONLINE', couponCode: cpn.code }),
+    ]);
+    // Both orders succeeded OR one rejected coupon limit; either way active redemptions for user+coupon never exceed 1!
+    const activeRedemptions = await prisma.couponRedemption.count({ where: { couponId: cpn.id, userId: user.id, releasedAt: null } });
+    assert.equal(activeRedemptions <= 1, true, `Expected <= 1 active redemption for user, got ${activeRedemptions} (late=${lateRes}, new=${newCheckout.status})`);
+  });
+
+  await test('LOCK-01: acceptReviewedPayment matches advisory->stock->coupon lock order, handles coupon limits, and preserves stockReleased=false', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const adminOpsSrc = fs.readFileSync(path.join(process.cwd(), 'lib/adminOps.ts'), 'utf8');
+    const lockIdx = adminOpsSrc.indexOf("pg_advisory_xact_lock(hashtext('order:'");
+    const stockIdx = adminOpsSrc.indexOf('reserveStock(tx', Math.max(0, lockIdx));
+    const reclaimIdx = adminOpsSrc.indexOf('reclaimCoupon(tx', Math.max(0, stockIdx));
+    assert.equal(lockIdx > 0 && stockIdx > lockIdx && reclaimIdx > stockIdx, true, 'Lock order must be advisory -> stock -> coupon');
+
+    const { acceptReviewedPayment } = await import('@/lib/adminOps');
+    const { cancelUnpaid } = await import('@/lib/orders');
+
+    // 1. Expired/released PAYMENT_REVIEW order concurrent with placeOrder() -> zero deadlock + COUPON_LIMIT_EXCEEDED when limit hit
+    const u1 = await mkUser();
+    const p1 = await mkProduct({ price: 2000, pool: 5 });
+    const cpn = await prisma.coupon.create({
+      data: { code: 'L01' + rid().toUpperCase(), type: 'PERCENT', percent: 10, usageLimit: 10, perUserLimit: 1, active: true },
+    });
+    const rev1 = await placeInOrder(u1, p1, 'Free Size', 1, { couponCode: cpn.code });
+    await cancelUnpaid(rev1.id, 'PAYMENT_EXPIRED');
+    await prisma.order.update({ where: { id: rev1.id }, data: { status: 'PAYMENT_REVIEW', paymentId: 'pay_l01_' + rid(), refundNeeded: true } });
+
+    const [accRes, chkRes] = await Promise.all([
+      acceptReviewedPayment(rev1.id, 'Verified mismatch concurrently'),
+      checkout(u1, { items: [item(p1)], shippingDetails: addrIN(), paymentMethod: 'ONLINE', couponCode: cpn.code }),
+    ]);
+    assert.equal(accRes.ok, true, 'Concurrent acceptReviewedPayment must succeed without deadlock');
+    const done1 = await fresh(rev1.id);
+    assert.equal(done1.status, 'PAID');
+    assert.equal(done1.stockReleased, false);
+    assert.equal(done1.refundNeeded, false);
+    const activeRed = await prisma.couponRedemption.count({ where: { couponId: cpn.id, userId: u1.id, releasedAt: null } });
+    assert.equal(activeRed <= 1, true, `perUserLimit=1 must hold under concurrency (chk=${chkRes.status})`);
+
+    // Explicit COUPON_LIMIT_EXCEEDED timeline emission when coupon already reached global usageLimit before acceptReviewedPayment
+    const u2 = await mkUser();
+    const exhausted = await prisma.coupon.create({
+      data: { code: 'L01EX' + rid().toUpperCase(), type: 'PERCENT', percent: 10, usageLimit: 1, usedCount: 0, perUserLimit: 1, active: true },
+    });
+    const rev2 = await placeInOrder(u2, p1, 'Free Size', 1, { couponCode: exhausted.code });
+    await cancelUnpaid(rev2.id, 'PAYMENT_EXPIRED');
+    await prisma.order.update({ where: { id: rev2.id }, data: { status: 'PAYMENT_REVIEW', paymentId: 'pay_l01b_' + rid(), refundNeeded: true } });
+    await prisma.coupon.update({ where: { id: exhausted.id }, data: { usedCount: 1 } });
+    const acc2 = await acceptReviewedPayment(rev2.id, 'Accepted after coupon limit hit');
+    assert.equal(acc2.ok, true);
+    const done2 = await fresh(rev2.id);
+    assert.equal(done2.status, 'PAID');
+    assert.equal(done2.events.some((e) => e.type === 'COUPON_LIMIT_EXCEEDED'), true, 'Expected COUPON_LIMIT_EXCEEDED timeline event');
+
+    // 2. Non-released PAYMENT_REVIEW order (stockReleased=false) preserves existing behavior without touching stock/coupon
+    const u3 = await mkUser();
+    const p3 = await mkProduct({ price: 1500, pool: 1 });
+    const rev3 = await placeInOrder(u3, p3);
+    assert.equal(await stockOf(p3.id), 0);
+    await prisma.order.update({ where: { id: rev3.id }, data: { status: 'PAYMENT_REVIEW', stockReleased: false, paymentId: 'pay_l01c_' + rid(), refundNeeded: true } });
+    const acc3 = await acceptReviewedPayment(rev3.id, 'Held stock accepted');
+    assert.equal(acc3.ok, true);
+    const done3 = await fresh(rev3.id);
+    assert.equal(done3.status, 'PAID');
+    assert.equal(done3.refundNeeded, false);
+    assert.equal(await stockOf(p3.id), 0);
+  });
+
   process.exit(summary() ? 1 : 0);
 }
 main().catch((e) => {

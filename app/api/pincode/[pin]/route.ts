@@ -37,7 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ pin: str
   const { pin } = await params;
   if (!/^[1-9][0-9]{5}$/.test(pin)) return NextResponse.json({ error: 'Enter a valid 6 digit PIN code.' }, { status: 400 });
 
-  const [place, svc] = await Promise.all([lookup(pin), serviceability(pin, true)]);
+  const [place, svc] = await Promise.all([lookup(pin), serviceability(pin, false)]);
   return NextResponse.json({
     pin,
     city: place?.city ?? null,

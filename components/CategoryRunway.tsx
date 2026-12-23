@@ -295,7 +295,16 @@ export default function CategoryRunway({
                 return (
                   <div
                     key={`mobile-${cat.id}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Explore ${cat.name}`}
                     onClick={() => setGlassModalCat(cat)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setGlassModalCat(cat);
+                      }
+                    }}
                     className={`relative w-full h-44 bg-neutral-950 border border-black/15 overflow-hidden cursor-pointer group active:scale-[0.99] transition-transform ${
                       idx === 0 ? 'md:col-span-2' : ''
                     }`}
@@ -353,9 +362,19 @@ export default function CategoryRunway({
                 return (
                   <motion.div
                     key={cat.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Explore ${cat.name}`}
                     onClick={() => {
                       setActiveCard(idx);
                       setGlassModalCat(cat);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setActiveCard(idx);
+                        setGlassModalCat(cat);
+                      }
                     }}
                     onMouseEnter={() => setActiveCard(idx)}
                     className="relative cursor-pointer overflow-hidden border border-black/15 bg-neutral-950 group h-[23rem] lg:h-[24rem]"
@@ -466,6 +485,9 @@ export default function CategoryRunway({
             />
 
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={glassModalCat.name}
               initial={{ opacity: 0, scale: 0.97, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: 15 }}
@@ -512,9 +534,19 @@ export default function CategoryRunway({
                 {glassModalCat.subCategories.map((sub) => (
                   <div
                     key={sub.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${sub.name} — ${glassModalCat.status === 'In Stock' ? 'Shop Now' : 'Join Waitlist'}`}
                     onClick={() => {
                       setGlassModalCat(null);
                       if (onSelectSubCategory) onSelectSubCategory(sub.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setGlassModalCat(null);
+                        if (onSelectSubCategory) onSelectSubCategory(sub.id);
+                      }
                     }}
                     className="group relative flex-1 min-w-[200px] sm:min-w-[220px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white transition-all duration-300 cursor-pointer p-3 sm:p-3.5 flex flex-col justify-between"
                   >

@@ -12,7 +12,7 @@ export default function CurrencySwitcher({ className = '' }: { className?: strin
       <select
         value={currency}
         onChange={(e) => setCurrency(e.target.value)}
-        className="bg-transparent border border-current/30 text-[11px] font-mono uppercase py-1 px-1.5 cursor-pointer focus:outline-none"
+        className="bg-transparent border border-current/30 text-[11px] font-mono uppercase py-1 px-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current focus-visible:ring-offset-1"
       >
         {info.currencies.map((c) => (
           <option key={c} value={c} className="text-black">

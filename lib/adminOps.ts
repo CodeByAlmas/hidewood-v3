@@ -18,9 +18,17 @@ export async function acceptReviewedPayment(orderId: string, why: string): Promi
     if (o.status !== 'PAYMENT_REVIEW') return { error: 'This order is not waiting for a payment review.' } as const;
     if (!o.paymentId) return { error: 'No payment is attached to this order.' } as const;
     if (o.stockReleased) {
+      // Lock per-user order serialization BEFORE reserveStock so lock order matches placeOrder()
+      // and markOrderPaid() (advisory lock -> stock rows -> coupon rows), preventing 40P01 deadlocks.
+      if (o.userId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('order:' || ${o.userId}))`;
+      }
       const r = await reserveStock(tx, stockLines(o.items));
       if (!r.ok) return { error: 'The item is no longer in stock, so this order cannot be accepted. Cancel it and refund the customer instead.' } as const;
-      await reclaimCoupon(tx, o.id);
+      const couponNote = await reclaimCoupon(tx, o.id);
+      if (couponNote && !couponNote.reclaimed) {
+        await addEvent(tx, o.id, 'COUPON_LIMIT_EXCEEDED', `Reviewed payment accepted after coupon ${couponNote.code} hit its limit`, { visible: false });
+      }
     }
     await tx.order.update({
       where: { id: o.id },
